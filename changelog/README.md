@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-11-26T00:00:00.000Z
+lastmod: 2026-12-02T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,167 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.240.0 - 2026-12-02
+
+
+### Security
+
+- The containers that run the operator image in database branch pods (the
+  `copy-binary` init containers and the Redis, DynamoDB and Spanner setup
+  containers), the preview `mirrord-db-sidecar`, the mssql-tools containers,
+  the Kafka branch broker on its default image and the `mirrord-cleanup`
+  uninstall hook run without privilege escalation, with every Linux capability
+  dropped and the RuntimeDefault seccomp profile; all of them but the
+  mssql-tools containers also run as non-root. All of them but the broker also
+  get a read-only root filesystem, so a custom-built operator or mssql-tools
+  image that writes to its root filesystem no longer works there. The preview
+  code-sync install container also gets a read-only root filesystem, and pins
+  uid 1000 only when the target pod sets `runAsUser: 0`, so it starts under
+  OpenShift's restricted-v2 SCC. A broker on a custom `brokerPod.image` gets
+  only the security contexts set in `brokerPod`. The operator, license server
+  and share ingress pods also get the RuntimeDefault seccomp profile, and the
+  license server's and share ingress's containers drop every Linux capability.
+  The operator image runs as the numeric uid and gid 1000, and the mssql-tools
+  image as the numeric uid 1654.
+- The default Liquibase migration image, `liquibase/liquibase:4.33`, has open
+  upstream CVEs in its bundled JRE and in jackson-databind, and no 4.x release
+  fixes them. To serve a patched build under the tag `4.33`, set
+  `dbPod.migrationImages.liquibase.registry` in the PostgreSQL, MySQL, MariaDB,
+  SQL Server and CockroachDB branch configs.
+- `mirrord subscribe` and the operator's `events` API only stream the events of
+  workloads that the subscriber may `get`, a check that `mirrord exec` also
+  makes on its target, so access to `events` no longer exposes the intercepted
+  traffic of other teams' workloads. `mirrord exec` also needs `proxy` on the
+  operator's `targets`, so a user whose Roles grant `targets` only for some
+  workloads, while a broader read role grants `get` on others, sees the events
+  of those other workloads too. In a multi-cluster setup, upgrade the operators
+  on the Workload clusters too, because the Primary doesn't show events from
+  older ones.
+
+
+### Infrastructure
+
+- Added the `operator.hostNetwork` chart value, off by default, which runs the
+  operator pod on the network of its node for clusters whose control plane
+  cannot reach pod IPs, such as managed clusters with an overlay CNI like
+  Calico. The operator's ports then become ports of the node, NetworkPolicies
+  may not apply to the pod, `operator.port` must be from 1024 to 65535, and the
+  Kafka splitting sidecar is not supported.
+- The operator role gets `get`, `list`, `create`, `update` and `delete` on
+  `horizontalpodautoscalers` for preview environments.
+
+
+### Added
+
+- Each `mirrord subscribe` event names the workload it was intercepted on, in a
+  `namespace` field and a `target` field with the target's `kind` and `name`,
+  as in `{"namespace": "my-ns", "target": {"kind": "deployment", "name":
+  "my-app"}}`. The operator's `events` API also takes a `namespace` parameter
+  that streams the events of one namespace only.
+- Preview environments can copy the target's HorizontalPodAutoscaler with
+  `feature.preview.autoscale`.
+- The Free plan dashboard lists the paid features that users tried and mirrord
+  refused, with the plan each one needs, how often it was refused in each
+  cluster and when it was last refused.
+- The dashboard has a cluster filter beside the time range, which limits the
+  General, Preview environments and Topology tabs to one cluster. The filter
+  lists the clusters whose operators report a cluster id, with their operator
+  version and the time of their last report, and the clusters can be named
+  there. In the cloud, only admins of organizations that share their data can
+  name them.
+- `<db>BranchConfig.dbPod.podSecurityContext` and `dbPod.securityContext` set
+  the security contexts of database branch pods and of their copy and migration
+  Job pods, so they can run in namespaces that enforce the restricted Pod
+  Security Standard; `securityContext` applies to every container of those
+  pods, init containers and sidecars included.
+  `kafkaBranchConfig.brokerPod.podSecurityContext` and
+  `brokerPod.securityContext` do the same for Kafka branch brokers.
+
+
+### Changed
+
+- A split config's `Drained` condition, when `False`, now has the reason
+  `QueuesKept` when teardown left temporary queues in place, and
+  `QueuesDeleted` when it only deleted queues that still held messages or whose
+  messages it could not count, instead of `MessagesRemaining`. The deleted
+  queues are listed under each workload's `deletedQueues` in the config's
+  status, apart from the queues left in place under `keptQueues`. If you apply
+  the operator's CRDs separately, apply the updated ones so the status keeps
+  `deletedQueues`.
+- During a queue split's teardown, the workload's
+  `MirrordClusterWorkloadPatchRequest` now stays in deletion under the
+  `operator.metalbear.co/queue-split-teardown` finalizer until the temporary
+  queues are counted and deleted. After an operator restart mid-teardown, it
+  stays until the next operator start finishes the teardown.
+- The `mirrord subscribe` events of a copy-target session that steals from its
+  copy pod name the original target in `service_name`, instead of the generated
+  copy pod. On a multi-cluster Primary, such sessions still name the copy pod,
+  so only users who may `get` that pod see their HTTP events.
+
+
+### Fixed
+
+- A queue split session that was already running before an operator restart,
+  and fails after its split resumes, now ends as a running session: its cleanup
+  details are kept and the tools using it are told, instead of it failing as a
+  new session.
+- A queue split that gets stuck now fails the sessions that join it with an
+  error, and lets deleted sessions go, instead of holding them until the
+  operator restarts.
+- A queue split's phase now reaches a `MirrordSplitConfig` the operator copies
+  from the shared CRDs as the split starts, instead of only after the split's
+  phase or session count next changes.
+- A queue split's teardown that an operator restart cuts short is now finished
+  at the next start, before a new split of that workload starts: its temporary
+  queues are counted, deleted and reported in the split config's `Drained`
+  condition, or, when the operator can no longer rebuild the split, reported as
+  a teardown that didn't finish, instead of being deleted unreported.
+- A split config's `Drained` condition no longer says the workload consumed
+  every temporary queue when teardown deleted one that still held messages or
+  whose messages it couldn't count: a Kafka fallback topic, an SQS queue, a
+  NATS stream, an Azure Service Bus queue (dead-lettered messages included), or
+  a Google Pub/Sub subscription the operator may not read. A Kafka fallback
+  topic whose backlog can't be measured, as with a Kafka Streams split resumed
+  after an operator restart or a Java client that can't report consumer lag,
+  now leaves `Drained` False too, unless the drain had already found it
+  consumed.
+- A split config's `Drained` condition no longer says the workload stopped
+  reading a temporary queue that teardown kept while some target pods weren't
+  replaced: such entries now say those pods may still read it.
+- A split config's `Drained` condition now lists the temporary queues teardown
+  leaves in place that it used to leave out: Kafka fallback topics kept for
+  pods that weren't replaced or a forwarder that didn't stop, a RabbitMQ queue
+  a consumer still reads, and queues whose delete failed, which their cleanup
+  records delete later.
+- Fail copy target sessions with a clear error when the operator cannot watch
+  copy pods
+- MongoDB branches retry a cut connection while listing the source databases,
+  and a connection the source closes in the middle of a reply (`early eof`) is
+  retried like any other connection error instead of failing the branch at
+  once.
+- On a self-hosted license server, a usage report on one cluster gives
+  `ciMetrics.currentRunningSessions` as `null` instead of `0`, because running
+  CI sessions are stored without their cluster.
+- Queue splitting no longer waits without limit for the operator to list its
+  `MirrordPropertyList`, `MirrordSplitConfig` and `MirrordKafkaClientConfig`
+  objects, and fails or retries the lookup instead.
+- Queue splitting's SQS and S3 requests that the endpoint stops answering now
+  time out and are retried instead of hanging.
+- Queue splitting's cleanup of leftover broker resources never builds its
+  client from a property list of the same name in the operator's namespace. It
+  uses the property list in the namespace the resource was recorded with or,
+  for Kafka, a `MirrordKafkaClientConfig` of that name when that namespace has
+  no such list. Kafka topics left by older operators always use their
+  `MirrordKafkaClientConfig`.
+- Redis and NATS Pub/Sub splits keep feeding the deployed workload while no
+  session is attached
+- The dashboard's error notifications have readable text in dark mode.
+- When a queue split's teardown doesn't finish deleting its temporary queues
+  within 5 minutes, the split config's `Drained` condition now turns `False`,
+  and its status says it's unknown which of them are left. If some target pods
+  weren't put back on the original queues, it adds that those pods may still
+  read them.
 
 ## 3.239.1 - 2026-11-26
 
