@@ -1,7 +1,7 @@
 ---
 title: mirrord Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-12-02T00:00:00.000Z
+lastmod: 2026-12-03T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,39 @@ tags:
 description: >-
   The release changelog for the mirrord CLI.
 ---
+
+## 3.294.0 - 2026-12-03
+
+
+### Added
+
+- Added `target.tag_filter` and `target.jq_filter`, which select the task a
+  serverless session attaches to by the tags of its AWS Batch job: a map of tag
+  names to regexes, a jq program run on the tags, or both. mirrord waits for a
+  matching task when none runs yet, and keeps the whole session on the task it
+  attached to, so the session ends when that task ends. The filters need
+  `operator: true` and an operator with serverless task selection.
+- mirrord ui works while logged in to an operator through SSO
+- mirrord up runs its services through an SSO login.
+
+
+### Changed
+
+- The configuration reference lists `session_id` among the fields a `jq_filter`
+  sees on an Azure Service Bus message, which the operator provides from
+  3.241.0.
+
+
+### Fixed
+
+- Pin Frida crates version to 0.17.1.
+- `mirrord operator session stop` now uses the CI API key from
+  `MIRRORD_CI_API_KEY` when it is set, instead of signing in with ordinary user
+  credentials.
+- `mirrord port-forward` now uses the CI API key from `MIRRORD_CI_API_KEY` when
+  it is set, instead of signing in with ordinary user credentials.
+- mirrord's k8s client now honors `NO_PROXY`, `HTTP_PROXY` and `ALL_PROXY`.
+  `use_proxy: false` now also clears `ALL_PROXY`.
 
 ## 3.293.0 - 2026-12-02
 
@@ -8257,16 +8290,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/f7e334577c593d9c0845a4c8744ac81d525e248c/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/f7e334577c593d9c0845a4c8744ac81d525e248c/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/f7e334577c593d9c0845a4c8744ac81d525e248c/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -8307,7 +8340,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/f7e334577c593d9c0845a4c8744ac81d525e248c/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/TELEMETRY.md) for more information.
 
 ### Changed
 
