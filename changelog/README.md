@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-02T00:00:00.000Z
+lastmod: 2026-12-06T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,118 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.241.0 - 2026-12-06
+
+
+### Security
+
+- Only a preview's creator may post its secret mounts
+- Preview logs through SSO require get on pods/log on every cluster that holds
+  a copy of the preview
+- Preview sessions created by a client can't carry the operator's multi-cluster
+  copy labels
+- SSO previews use only the target, Secrets and ConfigMaps their creator may
+  read, on every cluster that runs the preview or its queue split
+
+
+### Infrastructure
+
+- Custom user roles need operator.metalbear.co previewsessions for previews
+- The `PreviewSession` CRD gains `spec.dbBranching.genericBranchNames`; apply
+  the updated CRDs with this release for preview environments to use generic
+  database branches.
+
+
+### Added
+
+- Azure Service Bus queue splitting supports queues and subscriptions that
+  require sessions, forwarding up to `max_concurrent_sessions` (default 8)
+  sessions at once.
+- Serve preview sessions to developers logged in through SSO
+
+
+### Changed
+
+- In SQS mirror mode, the deployed workload now gets its copy of a message
+  first, and a message the session's temporary queue then refuses is removed
+  from the original queue, so the session goes without it. Before, such a
+  message was held back from the workload too for as long as the split lasted,
+  and then reached it, moved to the dead-letter queue, or expired.
+- Queue split start failures caused by the user's config are logged at WARN
+  instead of ERROR.
+- SQS queue splitting now handles a redelivered message once while the operator
+  runs: it isn't counted again in `mirrord_read_sqs_messages_count`, its
+  session events aren't published again, a copy a queue already took isn't sent
+  again, and a refused message, a left-out session key, or a failure to fetch a
+  message's S3 object metadata is logged once instead of every 15 seconds. A
+  session's message event is now published only after its copy was sent, so a
+  copy the session's queue refuses no longer shows as routed to the session.
+- Temporal splits buffer 128 workflow and 128 activity tasks per virtual task
+  queue by default (`max_buffered_tasks` in the queue entry's `queueConfig`
+  property list changes it, `0` turns it off). While any virtual task queue of
+  a split is full for a task kind, the split stops polling that original task
+  queue for that kind until the queue is below the cap again, and the backlog
+  waits in Temporal; no task is dropped while the split runs, though a buffered
+  task's Temporal timeouts keep running while it waits, a query or a Workflow
+  Update held past its caller's deadline fails, and an activity left waiting in
+  Temporal through a long pause can hit its ScheduleToStart timeout. A
+  session's buffered tasks move to the main queue when the session ends, which
+  can put the main queue over the cap until the deployed worker brings it
+  below, and a split resumed after an operator restart sends a session's
+  matching tasks to the main queue until the session re-attaches. A split that
+  ends or an operator restart drops the buffered tasks, as before, and Temporal
+  dispatches them again when their timeouts run out. A full queue no worker
+  polls, the main one of a target scaled to zero or a session worker that is
+  not running, holds the split's polls of that task queue until a worker polls
+  it or the queue goes away with its session or the split. Operators with
+  `max_buffered_tasks` set used to drop new tasks at a full main queue and to
+  send a session's tasks to the main queue at a full session queue.
+
+
+### Fixed
+
+- A preview environment that uses a generic database branch now connects to the
+  branch instead of the source database, as a local session does, and keeps the
+  branch alive while it runs. This needs a mirrord CLI that sends generic
+  branches with the preview.
+- A queue split can include several Kafka queue entries that consume the same
+  topic in different consumer groups, such as two consumers of one workload
+  that each read every message of the topic. Each entry gets its own fallback
+  topic, so each entry must read the topic from its own environment variable:
+  one variable can't name two fallback topics, and a split whose entries share
+  it fails. Entries that share both topic and consumer group are still refused,
+  as is a shared topic read from a mounted file. Autoscaler triggers on the
+  consumer groups of such entries are not redirected; use
+  `scaleTriggerOverrides` for them. `{{<id>.queue}}` in an override resolves
+  only for an entry with a single topic; an override using it on an entry with
+  several topics is skipped with a warning, and its trigger stays on the
+  original topic.
+- A split config with Temporal queues is refused when its `tmpNameTemplate`
+  would give two workloads splitting the same task queue the same main task
+  queue, instead of one workload taking the other's tasks: the template must
+  contain `{{FALLBACK}}` or `{{WORKLOAD}}`.
+- An Azure Service Bus split whose receiver Service Bus refuses fails at once
+  with the reason, instead of timing out after 30 seconds.
+- Fixed MongoDB branches reporting ready before they accept connections from
+  the application.
+- SQS queue splitting now forwards messages as large as the original queue
+  accepts. Its temporary queues take messages up to 1 MiB, the largest SQS
+  allows, or the original queue's own limit where an SQS endpoint refuses 1
+  MiB, and the session key is left off a message it would push over its queue's
+  limit. Before, a message routed to a session that was within a few dozen
+  bytes of the original queue's limit was refused by the temporary queue on
+  every delivery, and reached neither the session nor, in mirror mode, the
+  deployed workload while the split lasted.
+- Share links of previews and local sessions carry WebSocket connections, such
+  as a dev server's live reload. Before, `mirrord-share-ingress` answered the
+  upgrade with `101 Switching Protocols` and then closed the connection before
+  any frame went through, so a page that waits on such a connection stayed
+  blank.
+- Splitting an Azure Service Bus topic with duplicate detection fails at start
+  instead of delivering nothing.
+- Temporal splits keep feeding the target workload when the split config sets a
+  custom `tmpNameTemplate`
 
 ## 3.240.0 - 2026-12-02
 
