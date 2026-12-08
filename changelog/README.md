@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-06T00:00:00.000Z
+lastmod: 2026-12-08T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,303 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.242.0 - 2026-12-08
+
+
+### Security
+
+- A Kafka client property that librdkafka refuses, or whose value the Java
+  Kafka client cannot parse or validate, is now reported by its name only: its
+  value, which may be a secret, no longer appears in the session's status, the
+  CLI's error or the operator's log.
+- A Redis Pub/Sub or BullMQ property list `tls` with whitespace around it, as a
+  value read from a file ends in, now turns TLS on for a property list that
+  sets `host` rather than `url`. Before, the operator connected over plain TCP
+  and sent the password in cleartext.
+- A Redis Pub/Sub or BullMQ property list that sets `url` now has its `tls`
+  read, where before it was ignored. `tls` on with a `url` that does not
+  connect over TLS, such as a `redis://` one, or that is blank or does not
+  parse, now fails the split's start and the recovery of a running split after
+  an operator restart, the upgrade to this release included, and BullMQ's
+  cleanup of its recorded queues retries until the property list is fixed or
+  deleted, instead of connecting in plaintext; give a `rediss://` or
+  `valkeys://` url. A split already running with such a list ends at the
+  upgrade, and its sessions fail. A `tls` that is not a spelling of on or off
+  is now refused the same way, even with a `rediss://` url, where before a
+  value such as `enabled` was ignored. `tls` off or blank leaves the `url` as
+  it is.
+- Errors about a `MirrordPropertyList` that cannot be parsed no longer show its
+  spec to mirrord users; they say where it fails to parse, and the operator
+  logs why.
+- The `secure` parameter of a ClickHouse DB branch's source URL now turns TLS
+  on for `true`, `yes`, `on` or `1` in any case, with whitespace around the
+  value ignored. Before, any other spelling, such as `True` or `yes`, on a port
+  other than 9440 or 8443 and a source URL other than an `https` one, made the
+  branch's initialization connect to the source in plaintext and send its user
+  and password in cleartext. `false`, `no`, `off`, `0` and a blank value leave
+  TLS to the port and scheme, and any other value now fails the branch's
+  initialization.
+- The `tls` property of a NATS, NATS Pub/Sub or Temporal property list, and of
+  a Redis Pub/Sub or BullMQ one that sets `host` rather than `url`, now turns
+  TLS on for `true`, `yes`, `on` or `1` in any case, with whitespace around the
+  value ignored. Before, any other spelling, such as `True` or `yes`, connected
+  in plaintext unless another setting turned TLS on. `false`, `no`, `off`, `0`
+  and a blank value leave TLS at its default, which other settings, such as a
+  `tls://` NATS url or TLS certificates, can still turn on. Any other value, in
+  any of these property lists, now fails the split's start, even where another
+  setting already turns TLS on. It also fails the recovery of a running split
+  after an operator restart, the upgrade to this release included, so a split
+  started with such a value, which was ignored before, ends at the upgrade and
+  its sessions fail. For NATS and BullMQ, the cleanup of the split's recorded
+  resources retries until the property list is fixed or deleted. A property
+  list changed while a split runs is read again only at the split's next start,
+  recovery or cleanup.
+
+
+### Added
+
+- Added `heldQueues` to the queue split status: the Temporal task queues the
+  operator stopped polling because a virtual queue buffer is full, with the
+  full queue and since when.
+
+
+### Changed
+
+- A multi-cluster primary operator now retries its session connects to each
+  cluster's operator as the client's `startup_retry` config says, when the
+  mirrord CLI sends it, at most 10 times, at most 10 seconds apart, and with no
+  retry starting more than 5 minutes after its first attempt: it retries
+  answers of 429, 503 and 504, waiting the longer of its own backoff and an
+  answer's `Retry-After`, within those bounds. Otherwise it retries as the
+  default `startup_retry` does.
+- A queue split session that ends because its target or split config changed,
+  for example after a deploy that renames a mounted ConfigMap or Secret, or a
+  config edit that drops a Kafka queue, also while the operator was down, is
+  logged at WARN instead of ERROR. So is the pod mutator's refusal of a volume
+  redirect whose volume is gone from the pod or now names another ConfigMap or
+  Secret, so an alert on that ERROR no longer fires.
+- A queue-splitting session start that fails because its target pods cannot
+  start is now logged by the operator as a warning instead of an error. The
+  operator's log line for the session's start, beside the split's own, now
+  follows the same rule for every failure the session causes, and so does a
+  running session whose split fails for the same reasons.
+- A queue-splitting session start that gives up on `MirrordPropertyList` or
+  `MirrordKafkaClientConfig` objects the operator is still listing now names
+  what the API server answered the operator's last attempt to list them.
+- A queue-splitting session that cannot start because of a mistake in its split
+  config now fails with a 400 instead of a 500: a volume, property list or
+  Kafka client config the split config names that does not exist, queue values
+  that do not resolve from the target, a Kafka consumer with no consumer id
+  (group id or app id), an SQS queue, Kafka topic, Pub/Sub subscription or
+  topic, Service Bus queue, topic or subscription, or NATS stream or consumer
+  it names that the broker does not have (for SQS, also a queue the operator
+  may not access, which SQS answers alike), a Service Bus topic that detects
+  duplicates, Kafka client properties a Kafka client refuses (a property
+  librdkafka does not know, or a value the client cannot parse or validate),
+  property list connection settings a broker client cannot use (a GCP
+  `credentials_json` that is not JSON or not a service account key, a Service
+  Bus service principal missing a property or with a value Azure refuses, a
+  Service Bus connection string missing a field, a NATS or Redis `url` that
+  does not parse, a Redis `host` or `port` the operator refuses, a `tls` value
+  it does not recognize, or a `redis://` url with `tls` on), or configs that
+  conflict. So does a session whose own queue filter does not compile, or that
+  the Java Kafka client cannot run (a composed filter, protobuf payload
+  decoding, or a jq builtin it lacks). A start that needs to read a `podFile`
+  source from a target with no running or ready pod fails with a 422, and one
+  whose workload patch conflicts with a patch already applied to the target
+  fails with a 409. Kafka-branch sessions, which got a 500 `KafkaBranchFailed`,
+  and previews get the same codes. A connect asking for `*` and a named queue
+  on a target with no `MirrordSplitConfig` now gets a 400 instead of a 500. On
+  a multi-cluster connect, a target workload the operator fails to read for a
+  reason other than its not existing (a refused read, a timeout, or an error of
+  the API server) now fails the session with a 500 instead of a 400, as the
+  operator's own failure.
+- Azure Service Bus: a split config with a Service Bus entry that reads a queue
+  now gets the `tmpNameTemplate` checks BullMQ gets: the template must contain
+  `{{RANDOM}}`, may use only `{{RANDOM}}`, `{{FALLBACK}}` and `{{ORIGINAL}}`,
+  and must fit the 260 characters of a queue name, or the config is refused.
+  Without `{{RANDOM}}` every session queue gets one name, and under the default
+  cleanup policy an ended session's queue now stays until Azure removes it, so
+  the next session could not create its own. Entries that read a topic
+  subscription do not use the template and are not checked. A refused config
+  refuses its other entries too, and a split running on it at upgrade time is
+  not resumed, so fix such a template before upgrading.
+- Azure Service Bus: an `auto_delete_on_idle` property shorter than 5 minutes,
+  such as `PT1M`, is now replaced with the default of 5 minutes, with a warning
+  in the operator log. Service Bus refuses expiries under 5 minutes, so with
+  such a value the expiry of every ended session subscription failed and its
+  cleanup retried. A value that is not an ISO 8601 duration, such as
+  `00:30:00`, is replaced the same way. Set it to `PT5M` or longer.
+
+
+### Fixed
+
+- A NATS property list `url` that lists a cluster's servers separated by commas
+  now connects to the cluster, instead of failing the split's start. A `tls://`
+  server anywhere in the list makes the whole connection TLS, so the operator
+  does not connect to the list's `nats://` servers in plaintext. A comma
+  anywhere in the `url` now separates servers, so a literal comma in it is
+  written `%2C`; credentials belong in the `username`, `password` or `token`
+  properties, as the client does not authenticate with those in the `url`. A
+  `url` with a comma inside a server's credentials now fails with an error
+  saying so. A username and password written in the `url` no longer appear in
+  the operator's errors about the connection. A `ws://` or `wss://` server in
+  the `url` now fails the split's start with an error saying WebSocket URLs are
+  not supported, instead of being connected to over plain TCP without TLS.
+- A Redis Pub/Sub or BullMQ property list `host` may now end in a port, as
+  `redis.example:6380` or `[::1]:6380`, which is used when `port` is unset; a
+  `host` and a `port` that name different ports are refused. A `host` with a
+  scheme, credentials, path, query, fragment, empty port or port 0 in it, and a
+  `port` that is not a port number or is 0, are refused too; a username is
+  given through `url`. A refusal fails the split's start, fails the recovery of
+  a running split after an operator restart, whose sessions then fail as not
+  recovered, and, for BullMQ, makes the cleanup of its recorded queues retry
+  until the property list is fixed. Before, with `port` unset, BullMQ connected
+  to port 6379 for a `host` with a port, and with `db` set it connected to
+  another host for a `host` with a scheme, which without `db` failed with an
+  invalid database number. A BullMQ `port` that is not a port number used to
+  connect to port 6379, and a BullMQ `port` with a trailing line break now
+  connects to that port instead of 6379. For both brokers, whitespace around
+  `host`, `port` and `db`, as a value read from a file ends in, is ignored.
+- A Redis Pub/Sub or BullMQ property list `password` now reaches the server
+  exactly as given, as the operator percent-encodes it in the URL it builds
+  from `host` and `port`. Before, a Redis Pub/Sub password with `/`, `?`, `#`
+  or `%` broke the URL or was altered, and its tabs and line breaks were
+  dropped; a BullMQ password had each `%` followed by two hex digits decoded. A
+  password that was percent-encoded by hand must now be given as it is. A Redis
+  Pub/Sub password whose value, from a Secret, a ConfigMap or given literally,
+  ends in a line break that the server's password lacks, as a Secret created
+  with `kubectl create secret --from-file` can, now fails authentication;
+  remove the line break, as by creating the Secret with `--from-literal`.
+- A Temporal queue-splitting session no longer fails with a queue not resolved
+  error after an operator restart when its split config names the same task
+  queue under two queue ids, such as an explicit id and a wildcard. The
+  restarted operator serves the task queue under both ids, as it does on a
+  fresh start.
+- A copy target's create is answered within 50 seconds, with a request to retry
+  when it cannot finish by then, as while a multi-cluster primary's member
+  clusters are still starting its session, instead of being cut off by the
+  Kubernetes API server after 60 seconds. The multi-cluster session that create
+  started is then deleted once its member clusters finish starting it or time
+  out, and is no longer left behind for good when the request was cut while the
+  session was being created.
+- A multi-cluster primary operator now stops connecting to its member clusters
+  when the client leaves while the session is still starting and before the
+  client has sent 64 messages, as with a Ctrl-C during a member's cold start.
+  The session, and the queue splits on its member clusters, are then cleaned up
+  once the session's TTL passes after the client left, instead of only after
+  the primary finished its connects to the members, which could take several
+  minutes.
+- A queue-splitting session that asks for a queue its target's
+  `MirrordSplitConfig` does not have, or has only under another broker, is
+  refused when it connects, with a 400 that names the queue, the
+  `MirrordSplitConfig`s it was looked up in (or the target, when only legacy
+  queue objects apply), and the brokers the config has it under. It no longer
+  reaches a running split of the target, which rebuilt itself for the queue and
+  ended every other session on it, or split the queue as the other broker's.
+- A queue-splitting session that starts while the operator is still listing its
+  `MirrordSplitConfig`, `MirrordPropertyList` and `MirrordKafkaClientConfig`
+  objects, or the legacy `MirrordWorkloadQueueRegistry` and
+  `MirrordKafkaTopicsConsumer` ones, as for a while after the operator starts,
+  no longer fails or asks for a retry within a few seconds. It waits up to a
+  minute for the listing to finish (a copy target up to 40 seconds from its
+  create), and then asks for a retry: CLIs from 3.162.0 retry it, older ones
+  fail the session, and preview environments and copy targets retry their
+  split's start themselves for up to 10 more minutes. Upgrade a multi-cluster
+  primary before or together with its member clusters: an older primary takes a
+  member's request to retry for a failure. A listing the API server keeps
+  refusing fails the start as soon as the API server has refused it again 45
+  seconds or more after the first refusal, naming the refusal; a start whose
+  wait ends before then is asked to retry as above, with the refusal as the API
+  server's last answer. A listing holding an object the operator cannot read
+  fails the start at once, pointing to the operator's log, which says why the
+  operator could not read it.
+- A queue-splitting session whose target pods crash with the split queues, but
+  start too slowly to crash three times while the operator waits up to 2
+  minutes for a ready target pod, now fails with `TargetPodsCannotStart`,
+  naming the crashed container and how it crashed, instead of starting with
+  nothing consuming the split. When setting up a new session's split takes
+  long, the operator ends that wait in time to give `mirrord` its verdict
+  before `mirrord` stops waiting for the session to start, instead of `mirrord`
+  timing out.
+- Azure Service Bus: a queue split that fails to start, or does not start in
+  time, tears down what it created before the workload's next split starts. The
+  app's subscription receives every message again right away, and the messages
+  caught in the operator's ingest subscription are handed to it before that
+  subscription is removed. A split of another broker that fails after its
+  queues started, such as when the workload patch fails, now also tears down
+  what it created right away, instead of leaving it to the cleanup records. So
+  does a split of several brokers for the brokers that started before one of
+  them failed. When the patch request itself failed or timed out, pods may
+  already read what the split created, so Kafka still leaves its fallback
+  topics and temporary group to their cleanup records.
+- Azure Service Bus: an ended session's queue gets an idle expiry instead of
+  being deleted, as its subscription already did, so an app that still reads it
+  keeps it instead of recreating it outside mirrord's cleanup. With
+  `per_session_subscription_cleanup: force-delete` both are deleted.
+- Azure Service Bus: session subscriptions that a still-running app recreated
+  with the accept-all rule, and the session subscriptions and temporary queues
+  the operator left behind, are cleaned up whenever a split starts or a session
+  joins one. Of the ones left by earlier operator releases, only the recreated
+  subscriptions are cleaned up; delete the rest by hand once.
+- Azure Service Bus: under the default cleanup policy, a queue split no longer
+  deletes its main output queue while target pods may still read it.
+- CockroachDB branch databases no longer reserve a ballast file on their
+  volume. CockroachDB sized that file from the whole node disk, so on a branch
+  without a persistent volume it nearly filled the volume's size limit (1 GiB
+  by default) before any data was copied, and the branch pod could be evicted.
+- DB branch statuses now show failure logs from the branch's init containers
+  and from copy and migration Jobs as plain text instead of raw terminal color
+  codes, and the init containers' own logs (`kubectl logs`) are plain text too.
+  A status also notes when earlier output was dropped to keep a container's log
+  within 8KiB.
+- Fixed share links not reaching a preview's own `/health`: share-ingress now
+  serves its own health check on `/mirrordhealth` and the chart's liveness and
+  readiness probes use it. Use the share-ingress chart and image from the same
+  release.
+- Pod mutating webhooks of a split workload match only the workload's
+  namespace. Pods with the same labels in other namespaces no longer wait on an
+  admission call to the operator, up to 5 seconds each, which slowed pod starts
+  on clusters running the same workload in several namespaces.
+- Queue splits follow a deploy that points a mounted config volume at a renamed
+  ConfigMap or Secret. Such a deploy ends the sessions and previews on that
+  target
+  with an error naming the volume and both objects, and the next session splits
+  the
+  queues from the new object once it exists and names them. In a multi-cluster
+  setup, a cluster other than the
+  default one keeps its split on the old object until the split ends there.
+- Split Temporal workers start workflows, schedules and activities on the real
+  task queue; restored workflow starts skip eager start. Schedules, workflows
+  and activities that were put on a virtual task queue (a `mirrord-` name, or
+  one rendered from `tmpNameTemplate`), for example by an earlier operator,
+  stay there: update those schedules and activity options to the real task
+  queue by hand, and terminate those workflows and start them again.
+- The operator no longer creates a Kafka topic that a split config names but
+  the cluster does not have, on a cluster that creates topics clients ask
+  about, and so no longer splits that new, empty topic on the session's next
+  start.
+- The operator now gives up a list or watch request for its configuration
+  objects whose answer does not begin, or a list whose answer stops arriving
+  midway, as when its connection to the API server breaks, and makes it again;
+  a list answer that keeps arriving is read to its end however long it takes.
+  For the `MirrordSplitConfig`, `MirrordPropertyList` and
+  `MirrordKafkaClientConfig` objects, and the legacy
+  `MirrordWorkloadQueueRegistry` and `MirrordKafkaTopicsConsumer` ones, that a
+  queue-splitting session's start reads, it does so after 30 seconds without an
+  answer, or without more of one; before, such a request could keep these
+  starts failing until the operator restarted. For the watches behind its
+  status conditions on `MirrordPolicy`, `MirrordClusterPolicy`,
+  `MirrordProfile`, `MirrordClusterProfile`, `MirrordTlsStealConfig`,
+  `MirrordClusterTlsStealConfig`, `MirrordPropertyList`,
+  `MirrordWorkloadQueueRegistry`, `MirrordKafkaTopicsConsumer` and
+  `MirrordKafkaClientConfig` objects, its verdicts on `MirrordSplitConfig`
+  objects, and a multi-cluster primary's syncing of `MirrordSplitConfig`,
+  `MirrordPropertyList` and `MirrordWorkloadQueueRegistry` objects to its
+  member clusters, it does so after 65 seconds without an answer, or without
+  more of one; before, such a request could stop these until the operator
+  restarted.
 
 ## 3.241.0 - 2026-12-06
 
