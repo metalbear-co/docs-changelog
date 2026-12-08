@@ -1,7 +1,7 @@
 ---
 title: mirrord Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-12-03T00:00:00.000Z
+lastmod: 2026-12-08T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,95 @@ tags:
 description: >-
   The release changelog for the mirrord CLI.
 ---
+
+## 3.295.0 - 2026-12-08
+
+
+### Added
+
+- A `mirrord up` service with a serverless target can set `target.tag_filter`
+  or `target.jq_filter` to run one local process for every task whose AWS Batch
+  job tags match. Each process starts with its task's environment, and with the
+  task's arguments appended to `run.command`, and it stops when its task ends.
+  A process that exits doesn't stop the other services. These services need the
+  operator, through `operator: true` in the up file or the global config, or
+  through an operator login. They run with `type: exec`, and can't be named by
+  `--debug`. Requires an operator that supports selecting serverless tasks by
+  AWS Batch job tags.
+- A session keeps waiting for a database branch while the operator builds or
+  pulls the copy-on-write snapshot it starts from, instead of giving up after
+  `creation_timeout_secs`. When it does give up on a branch, it shows what the
+  operator says the branch still waits for.
+- A task-driven `mirrord up` service can set `replace_task: true` to replace
+  the AWS Batch jobs it matches with local processes: a matching job that turns
+  on `MIRRORD_REMOTE_ADMISSION` doesn't run its own code, and ends with the
+  exit code of the local process started for it, `128` plus the signal's number
+  when a signal killed it, or `214` when the session was lost first, which
+  includes stopping `mirrord up`. `replace_task` needs `target.tag_filter` or
+  `target.jq_filter`. Requires an operator that supports replacing serverless
+  tasks.
+- Added DB branch `migrations` per service in `mirrord-up.yaml` and in
+  `feature.db_branches: { "entries": ..., "migrations": ... }`, where `copy` is
+  now optional.
+- Added `mirrord whoami -o json` and an expired-login error code.
+- Experimental: `mirrord up --debug <service>` also holds each .NET program the
+  service starts, such as the app under `dotnet run`, before any of its .NET
+  code runs, until an IDE attaches its debugger and releases it. This needs
+  .NET 5 or later. Every session, debugged or not, now also leaves the target's
+  .NET diagnostic-port variables out of the local program's environment:
+  `DOTNET_DiagnosticPorts`, `COMPlus_DiagnosticPorts` and both spellings of
+  `DefaultDiagnosticPortSuspend`. They name sockets inside the pod, and one
+  that says `suspend` could keep a local .NET program paused. A value you set
+  locally, in an env file or in `env.override` still applies.
+- Show a held Temporal task queue in `mirrord queues status` and the TUI, and
+  warn about it at session start (requires operator 3.243.0).
+- `mirrord up` run with `MIRRORD_PROGRESS_MODE=json` now reports every
+  service's startup progress as JSON lines too, so an IDE reads each service's
+  steps the way it reads them from `mirrord exec`.
+- mirrord preview commands work through an SSO login
+
+
+### Changed
+
+- A session without migrations that reuses a DB branch with migrations warns
+  when the branch's last migrations failed or are still running, instead of
+  saying they were applied.
+- On macOS, mirrord no longer patches `/usr/sbin/networksetup`,
+  `/usr/bin/pbcopy`, `/usr/bin/pbpaste`, `/usr/bin/codesign`,
+  `/usr/sbin/kextstat`, `/usr/bin/kmutil` and `/usr/bin/profiles` by default.
+  They are added to the default `skip_sip` list.
+- With a multi-cluster mirrord Operator, the primary cluster's operator retries
+  the connects it makes for your session to each cluster's operator as your
+  `startup_retry` config says, within limits of its own. This needs an operator
+  release that reads the setting.
+
+
+### Fixed
+
+- Fixed `mirrord up --debug` on Windows ending a native program about a second
+  after Visual Studio's debugger attached to it, with `expected one suspension
+  before resume, got 2`.
+- New DB branch migrations no longer keep the previous set's fields.
+- On macOS, `mirrord exec` waits at most 15 seconds for an answer to the
+  Rosetta fallback report prompt, then continues without sending the report.
+  Sessions that use the mirrord operator don't show the prompt. `mirrord
+  diagnose sip-report` still sends the report at any time.
+- Sessions sharing a ready DB branch each wait for their own migrations.
+- Suggest checking Kubernetes RBAC permissions when mirrord cannot find the
+  operator.
+- The description of the preview session's `status.shareHost` field now says
+  that the operator gives a preview a share host whatever its HTTP filter, as
+  it has since operator `3.198.0`, instead of saying that a preview with a
+  custom HTTP filter gets none.
+- `mirrord preview up` and `mirrord preview sync` refuse services that ask for
+  one shared DB branch with different copy modes, before replacing any preview.
+- `mirrord up` applies the global `operator` setting to its services before it
+  checks them, as their sessions do. A service that sets no `operator` of its
+  own no longer counts the operator as optional when the global config requires
+  it, and no longer uses it when the global config turns it off.
+- `mirrord up` keeps each service on the kube context that is current when it
+  starts, so switching the current context while it runs no longer moves
+  reconnects, or sessions started later, to another cluster.
 
 ## 3.294.0 - 2026-12-03
 
@@ -8290,16 +8379,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/59f46369ac3d1840789911828d5fd965dd45cb01/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/59f46369ac3d1840789911828d5fd965dd45cb01/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/59f46369ac3d1840789911828d5fd965dd45cb01/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -8340,7 +8429,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/5e78ca73f92571413cbdb58f3b26334f16ccddde/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/59f46369ac3d1840789911828d5fd965dd45cb01/TELEMETRY.md) for more information.
 
 ### Changed
 
