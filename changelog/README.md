@@ -13,6 +13,171 @@ description: >-
   The release changelog for the mirrord operator.
 ---
 
+## 3.243.0 - 2026-12-08
+
+
+### Infrastructure
+
+- Add the `mirrord-operator-preview-copies` ValidatingAdmissionPolicy and
+  ValidatingAdmissionPolicyBinding to the Helm chart, installed with preview
+  environments on Kubernetes 1.30 or newer. The manifest `mirrord operator
+  install` applies leaves them out. They refuse PreviewSession copy markers
+  from callers who may not create cluster sessions. Turn them off with
+  `operator.previewCopyAdmissionPolicy=false`. A multi-cluster setup is
+  protected only once its primary is upgraded too: an older primary still
+  copies a session's markers to the copies it creates.
+- Copy-on-write database branching adds the resources and permissions below.
+  Unless an item says otherwise, they install when `cowDbBranching.enabled` is
+  true or `cowDbBranching.store.bucket` is set, so that the driver and the
+  cleanup keep running for the clones and snapshots made before
+  `cowDbBranching.enabled` is turned off:
+
+  - The `mirrord-cow-csi` DaemonSet runs on the nodes
+  `cowDbBranching.nodeSelector` picks, with the `system-node-critical` priority
+  class. Its driver container runs privileged as root and mounts the host's
+  `/dev`, `/sys`, `/run/lock/lvm`, `/lib/modules` (read-only) and kubelet's
+  directory (`cowDbBranching.kubeletDir`, with bidirectional mount
+  propagation), and `cowDbBranching.hostDir` when
+  `cowDbBranching.storage.loopFile` is set. The DaemonSet runs
+  `ghcr.io/metalbear-co/operator-cow-csi` (`cowDbBranching.image`) and the
+  `csi-provisioner`, `csi-node-driver-registrar` and `livenessprobe` sidecars
+  from `registry.k8s.io/sig-storage` (`cowDbBranching.sidecars`), and registers
+  the CSIDriver `cowDbBranching.driverName` (`cow.csi.metalbear.co`).
+  - The DaemonSet's `mirrord-cow-csi` ServiceAccount gets the `mirrord-cow-csi`
+  ClusterRole, which may get, list, watch, create, patch and delete
+  PersistentVolumes; get, list, watch and update PersistentVolumeClaims; get,
+  list and watch StorageClasses, CSINodes and Nodes; list, watch, create,
+  update and patch Events; and get and list `branchdatabasesnapshots`. Its
+  `mirrord-cow-csi` Role in the operator's namespace manages
+  CSIStorageCapacities and may get Pods and DaemonSets.
+  - On OpenShift, the `scc-mirrord-cow-csi` SecurityContextConstraints admits
+  privileged containers with every capability and host directories for that
+  ServiceAccount.
+  - The `mirrord-cow-csi-critical-pods` ResourceQuota in the operator's
+  namespace admits the DaemonSet's `system-node-critical` pods and limits
+  nothing else.
+  - The `mirrord-snapshot-builds` NetworkPolicy in the operator's namespace
+  limits snapshot builds to DNS, the bucket and the sources in
+  `cowDbBranching.buildNetworkPolicy.sources`. Set
+  `cowDbBranching.buildNetworkPolicy.enabled` to false to leave it out.
+  - The pre-delete hook's ClusterRole may list PersistentVolumes, and its
+  `mirrord-hooks` Role in the operator's namespace may list Pods and delete the
+  `mirrord-cow-snapshot-key` Secret: the hook waits for clones and snapshot
+  builds to be gone before the driver is removed.
+  - The operator container gets the store's settings, and the keys in the
+  Secret `cowDbBranching.store.operatorCredentialsSecret` names if it is set,
+  so that it can delete snapshots' objects.
+  - With `cowDbBranching.enabled` only, the operator's ClusterRole may manage
+  and watch `branchdatabasesnapshots` and their status, create and delete
+  StorageClasses (one per snapshot, named with
+  `cowDbBranching.storageClassPrefix`), get, list, patch and delete
+  PersistentVolumes (it patches and deletes only those of clones whose node is
+  gone), list and watch PersistentVolumeClaims in every namespace, list Events,
+  watch and patch Jobs (it creates each snapshot build's Job suspended and
+  resumes it once a build slot is free), and watch Pods. Its `mirrord-operator`
+  Role in its namespace may get, list, create, patch and delete Secrets and
+  ConfigMaps: the copies a snapshot build reads, and the build's upload URLs.
+  - On every install, the pre-delete hook's ClusterRole may list, get, watch,
+  patch and delete `branchdatabasesnapshots`. Any database branching flag
+  installs the new `BranchDatabaseSnapshot` CRD, and the
+  `MirrordClusterExternalResource` CRD gains `cowSnapshotBuild`; apply the
+  updated CRDs with this release.
+
+
+### Added
+
+- PostgreSQL, MySQL, MariaDB, MongoDB and ClickHouse branches can start on
+  copy-on-write clones of a snapshot of the data their configuration copies. To
+  use it, on Kubernetes 1.24 or newer, set `cowDbBranching.enabled`, a disk on
+  the nodes in `cowDbBranching.storage.device` and an S3 bucket in
+  `cowDbBranching.store.bucket`, and set `dbPod.cow` in the database's
+  `<db>BranchConfig`. The operator does not start with an S3-compatible store
+  in `cowDbBranching.store.endpoint` whose host the branch's source namespace
+  could answer for, since snapshot builds look it up there first: a name of one
+  or two labels, a Service port's name such as `http.tcp.minio`, or a name with
+  a label `any` or `*`. Name a store in the cluster by its Service's
+  `<service>.<namespace>.svc.cluster.local`, an IP address or a name ending in
+  a dot. The first branch of a configuration builds the snapshot, and later
+  ones start on a clone of it, in seconds on a node that already holds the
+  snapshot, and store only what they change. On clusters that enforce
+  NetworkPolicies, snapshot builds reach only DNS, HTTPS and the databases
+  listed in `cowDbBranching.buildNetworkPolicy.sources`, so list each source
+  there.
+- With the operator-hosted sessions-manager (`operator.sessionsManager`),
+  serverless AWS Batch tasks can be selected by the tags of their jobs:
+  `mirrord exec` and the IDE attach to a task whose job tags match, and
+  `mirrord up` starts a local process for every matching task. With
+  `replace_task`, `mirrord up` can also replace the deployed code of a matching
+  task, so that its job ends with the local process's exit code. Only tasks
+  that set `MIRRORD_REMOTE_ADMISSION` to `true` or `1` can be replaced. Any
+  user with client access to a task's scope can replace it, and the default
+  mirrord user ClusterRoles give that access to every scope (see
+  `operator.sessionsManagerUserRbac`). The operator reads the tags with its own
+  AWS role (`sa.roleArn`), which needs `batch:DescribeJobs`; the comment at
+  `operator.sessionsManager` in the chart's `values.yaml` shows the IAM
+  statement. Selecting and replacing tasks needs mirrord 3.295.0 or later, and
+  jobs that use the `mirrord-remote-bootstrap` image of this release.
+
+
+### Changed
+
+- A serverless task whose mirrord workload companion exits while it starts, for
+  example because the operator's address doesn't resolve, now starts its
+  application without mirrord at once. Before, the application waited out
+  `MIRRORD_REMOTE_AGENT_STARTUP_TIMEOUT`, 30 seconds by default.
+- Temporal splits honor `spec.drainTimeout` and wait up to 60 seconds when it
+  is unset; a split that holds no task still waits up to about 30 seconds for
+  its polls in flight to end.
+
+
+### Fixed
+
+- A queue-splitting session whose target pod has a native sidecar (an init
+  container with `restartPolicy: Always`) that has exited, even with exit code
+  0, now fails with `TargetPodsCannotStart`, naming that sidecar, instead of
+  starting with no ready target pod.
+- An MSSQL branch in `empty` copy mode whose database cannot be created fails
+  with SQL Server's error instead of becoming ready without its database, and
+  failures to import table data or restore sequence positions show SQL Server's
+  error too.
+- MSSQL branches copy the data of tables whose names contain `_`, which they
+  used to import under the name with spaces in place of the underscores,
+  failing the branch. Tables whose names contain characters a file name cannot
+  hold, such as `/`, and tables whose names differ only by `_` versus a space,
+  are copied too, instead of pointing at a missing directory or sharing one
+  data file.
+- MSSQL branches no longer fail on a branch database name that contains `'` or
+  `]` in `empty` copy mode, where creating the database failed, or that
+  contains `]` in `all` and `schema` copy modes, where importing its table data
+  failed, and `sqlcmd` no longer replaces `$(...)` in the name with its own
+  variables. In `all` and `schema` copy modes, table data is copied from a
+  source database whose name contains `]`, for tables whose names contain `]`,
+  and for unfiltered tables whose names hold non-ASCII characters, such as
+  `café` or CJK names, instead of failing the data dump; in `all` copy mode it
+  is also copied for tables whose names start with a space.
+- MySQL and MariaDB branches whose source database can't be reached because
+  something drops the packets, such as a NetworkPolicy or a firewall, now fail
+  within about two and a half minutes instead of about twenty. When a branch
+  can't reach its source, the error now says why: the client's own connection
+  error, or that the check did not finish in time, and, when nothing answered,
+  what to check in the cluster.
+- Once the operator has begun starting a new queue-splitting session, a
+  Kubernetes API request that gets no answer, or a status write that keeps
+  failing, during the start, such as setting up its Kafka branch or writing the
+  session's progress, no longer keeps the operator from deciding the start
+  within the 150 seconds it waits for the session. The start fails with a
+  timeout error instead, or, for a step the session can start without, goes on
+  without it.
+- Temporal splits stop polling while they drain and let the deployed worker
+  take the tasks they buffered. A poll still in flight at teardown can still
+  take a task, which then reaches no worker until it times out. That happens
+  only when the split is removed before its drain ends, or after the split
+  polled again while another queue of it drained.
+- The operator no longer logs an error when a database branch's status update
+  loses a race with another update, which it retries, while a status update
+  denied by a webhook still shows as an error.
+- Tighten validation of split session resources.
+
 ## 3.242.0 - 2026-12-08
 
 
