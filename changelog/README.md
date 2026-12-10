@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-08T00:00:00.000Z
+lastmod: 2026-12-10T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,100 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.244.0 - 2026-12-10
+
+
+### Infrastructure
+
+- Custom roles that give SSO users database branching need `branchdatabases` in
+  `operator.metalbear.co` too. A CLI logged in through SSO reaches branch
+  databases only through that group, and the operator serves the request only
+  when RBAC allows the verb in both groups. The chart's user roles carry both;
+  add this next to a custom role's `dbs.mirrord.metalbear.co` rule:
+
+  ```yaml
+  - apiGroups: ["operator.metalbear.co"]
+    resources: ["branchdatabases"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  ```
+
+  Before it creates a branch for an SSO user, the operator also checks that the
+  user may `get` the target workload. The same goes for each ConfigMap and
+  Secret the target's pod template or the branch names. The chart's user roles
+  grant none of these, so give them where SSO users branch.
+
+  On a primary with a separate default cluster, a branch built in another
+  namespace than the request's also needs `create` on `branchdatabases` in that
+  namespace on the default cluster. For SSO users, an S3 branch takes its
+  bucket only from the target's pod template, such as one of its environment
+  variables.
+
+  A multi-cluster member with branching on grants the primary `get` on Jobs and
+  CronJobs, so a branch can target them through a primary with a separate
+  default cluster.
+- The `mirrord-operator-envoy-remote` ClusterRole grants `get` on
+  `previews/sync`, which a multi-cluster primary needs on the Default cluster
+  to relay `mirrord preview sync`.
+- The operator's `pods/portforward` grant on a multi-cluster primary that is
+  also a workload cluster now also comes with `operator.previewEnv`, for
+  serving synced code to preview replicas.
+
+
+### Added
+
+- A preview with code sync runs its replicas on every workload cluster of a
+  multi-cluster operator in replicas mode: the Default cluster's pod serves the
+  synced code to the other clusters' pods through the operator's tunnel, once
+  every workload cluster's operator supports it. A target with `hostNetwork`
+  keeps such a preview on the Default cluster only, and the
+  `preview-replicas-degraded` annotation of the Primary's `PreviewSession` says
+  why.
+- `mirrord preview sync` works against a multi-cluster primary: the primary
+  relays the sync to the operator of the Default cluster, which runs the
+  preview's pod.
+
+
+### Changed
+
+- SSO users see only the first line of branch and preview errors.
+- With `operator.sessionsManager` on, an unfiltered steal from a serverless
+  target that names no replica now takes the traffic of every task of the
+  service, not of one. Such a session covers every replica: requests reach the
+  developer whichever task the load balancer picks, and tasks that start during
+  the session join it. Set `operator.sessionsManagerMultiReplicaRouting: false`
+  to pair each session with a single replica, as before.
+
+
+### Fixed
+
+- A BullMQ split's teardown no longer puts back a job that another split of the
+  same queue is still delivering.
+- A DB branch runs one migration Job at a time: when sessions sharing the
+  branch set different migrations, a new set waits up to 10 minutes for the
+  previous Job to finish instead of failing on the migration tool's lock. A
+  migration Job whose pod can never start (for example `ImagePullBackOff`) is
+  deleted once its run is recorded as failed, and an earlier Job that targets a
+  replaced database pod is deleted instead of waited for. A ready branch that
+  is rebuilt on its volumes after its database pod is replaced comes back ready
+  when a session's migrations had failed on it, instead of failing for every
+  session on it.
+- Azure Service Bus: a topic split that starts before the cleanup records of an
+  earlier split of the same workload have acted, such as right after that split
+  failed to start, keeps working. Before, those records could put back the app
+  subscription's accept-all rule, so the deployed app received every message of
+  the topic, the session's included, then delete the split's own rule, and
+  stamp the split's ingest subscription with the idle expiry of the
+  `auto-delete` policy or, under `force-delete`, delete it. A cleanup record of
+  any broker leaves a resource alone while another record of the same operator
+  that is not being deleted tracks it, so the resource ends with the split or
+  session that still uses it.
+- BullMQ jobs no longer stay stuck after a failed resume.
+- Database branching and `mirrord db-branches` work for CLIs logged in through
+  SSO
+- Multi-cluster previews reach the other workload clusters when their queue
+  splits match no queue on the Default cluster, once the Default cluster's
+  operator is updated too.
 
 ## 3.243.0 - 2026-12-08
 
