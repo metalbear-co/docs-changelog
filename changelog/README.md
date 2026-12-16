@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-10T00:00:00.000Z
+lastmod: 2026-12-16T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,208 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.245.0 - 2026-12-16
+
+
+### Security
+
+- A preview environment now only copies a target its creator may start a
+  mirrord session on, and only uses the ConfigMaps and Secrets its creator may
+  `get`, whoever created it. A `PreviewSession` created directly with `kubectl`
+  is checked like one started with `mirrord preview`. Before, only SSO creators
+  were checked, on the workload and on ConfigMaps and Secrets, and a
+  `PreviewSession` created directly was not checked at all. The creator now
+  needs `get` and `proxy` on the target in `targets`, as
+  `mirrord-operator-user` grants. They also need `get` on the workload: `list`
+  on pods for a label target, `get` on the Service and `list` on pods for a
+  Service target, and `get` on the namespace without a target, which a Role in
+  that namespace can grant. A Rollout that takes its template through
+  `workloadRef` also needs `get` on the workload it names. And they need `get`
+  on every ConfigMap and Secret the target's pods read. Two features also check
+  the objects behind the live target, even when the session supplies its own
+  copies. They are a database branch `value_pattern` override, and a queue
+  split that rewrites the target's env or fills a file from the target's
+  volume. The operator records the creating user on every `PreviewSession`
+  through an admission webhook and replaces any owner the request names. A
+  caller that may `create` `mirrordclustersessions` cluster-wide (the operator,
+  a multi-cluster primary or a cluster admin) keeps the owner it names, and
+  becomes the owner when it names none. A user who edits a `PreviewSession`'s
+  spec becomes its recorded creator. The webhook also refuses a create by
+  anyone else that carries a label or annotation only the operator writes for
+  the multi-cluster sync, and an edit that adds one or changes its value,
+  except a new value of the sync generation stamp, which the primary rewrites
+  on every push. Before, where the copy admission policy does not run
+  (Kubernetes before 1.30, the policy turned off, or the `mirrord operator
+  install` manifest), such a write could make a preview follow another
+  developer's synced code. A workload with `.container.` in its name cannot be
+  previewed, since no `targets` grant can name it alone. A regular mirrord
+  session without a target also accepts that namespaced `get` now, as the API
+  server itself does. So does the workload events feed: a namespaced `view`,
+  `edit` or `admin` binding now shows the events of sessions without a target
+  in that namespace. The check also runs again for previews already running
+  when the operator restarts on this version. One created before it names no
+  creator, so it fails and must be started again, and so does one whose creator
+  lacks the reads above. On GKE, a creator whose reads come only from IAM, with
+  no Kubernetes RoleBinding, passes the check when the preview starts. GKE
+  answers an IAM grant only with the user's short-lived sign-in details, which
+  the operator stores with the creator and which expire within minutes. So the
+  check fails that preview at the next operator restart or upgrade, or when a
+  mirrord session that paused it ends: grant preview creators their reads
+  through RoleBindings. On Kubernetes older than 1.28 the webhook also receives
+  updates that leave the spec alone, so removing a `PreviewSession`'s
+  finalizers there needs the operator running. Rolling back to an older
+  operator leaves the webhook's entry in the `mirrord-operator-pod-mutator`
+  MutatingWebhookConfiguration with nothing to answer it. The API server then
+  refuses, from any caller, `PreviewSession` creates, spec edits, and edits
+  that add or change a label or annotation only the operator writes for the
+  multi-cluster sync, such as the copy labels the older operator sets (a new
+  value of the sync generation stamp still goes through). Before Kubernetes
+  1.28 it refuses every `PreviewSession` update other than writes to its
+  status, finalizer removals included. That lasts until you delete the entry
+  whose name ends in `preview-owner.mirrord.metalbear.co`, with `kubectl edit
+  mutatingwebhookconfiguration mirrord-operator-pod-mutator`. In a
+  multi-cluster setup, upgrade the primary and every workload cluster together.
+  An older primary records no creator for a `PreviewSession` created directly,
+  and an older workload cluster checks only SSO creators. Each workload cluster
+  checks the creator against its own RBAC. So the creator's user name or group,
+  as the primary sees it, needs the reads above on every workload cluster that
+  runs the preview.
+- Preview logs on a multi-cluster primary that isn't the default cluster are
+  returned to kubeconfig users only if they may `get` `pods/log` in the pods'
+  namespace on every cluster that holds a copy of the preview, a cluster that
+  only runs its queue split included, as SSO users already needed. Before
+  upgrading, grant those users that permission there, or `mirrord preview logs`
+  fails with 403 Forbidden. A member cluster on a chart older than 3.241.0
+  fails the read with 500 until its chart is upgraded.
+- Previews honour the target-namespace annotation only in a management-only
+  primary's namespace. Anywhere else the operator places a preview's copies,
+  reads its logs and wakes it in the session's own namespace. This holds once
+  the primary cluster's operator runs this release. A preview that an older
+  operator already placed in an annotated namespace keeps its old copies
+  running there until their TTL, or for good when it has none. On a
+  management-only primary its session is also deleted on upgrade, as if its
+  copy had expired. Delete the old copies on each workload cluster with
+  `kubectl delete previewsession <session name> -n <annotated namespace>`.
+- The `mirrord-remote-bootstrap` image is now built from only the files that
+  its setup container runs.
+
+
+### Infrastructure
+
+- The `MirrordClusterExternalResource` CRD gains `savedRules` on Azure Service
+  Bus records; apply the updated CRDs with this release. Without them, the API
+  server drops the saved rules from the cleanup record, and the cleanup after a
+  crash puts back only an accept-all `$Default` rule.
+- The `MirrordClusterExternalResource` CRD gains the `narrowedSubscription`
+  Azure Service Bus kind and `narrowedRules`; apply the updated CRDs with this
+  release. An earlier operator skips these records, so after a downgrade during
+  a topic split the other subscriptions keep their narrowed rules until you set
+  them back by hand. An earlier operator that resumes a topic split this one
+  started, as during a rolling update, sends the deployed app no messages until
+  the split ends: upgrade when no topic split runs.
+- The `MirrordClusterSplitSession` CRD gains `noFilter` on its queues; apply
+  the updated CRDs with this release. Without them, the API server drops the
+  field, and the queue split status does not list the queues that receive
+  nothing because they have no filter.
+- With `operator.previewEnv` on, the chart installs the
+  `mirrord-operator-pod-mutator` MutatingWebhookConfiguration (before, only
+  with queue splitting) and grants the operator `get` and `patch` on it. The
+  operator registers one webhook there that records who created each
+  `PreviewSession`. The webhook also refuses, from a caller that may not
+  `create` `mirrordclustersessions` cluster-wide, a create that carries a label
+  or annotation only the operator writes for the multi-cluster sync, or an edit
+  that adds one or changes its value (an edit that gives the sync generation
+  stamp a new value goes through). It fails closed, so while the operator does
+  not answer, the API server refuses, from any caller, `PreviewSession`
+  creates, spec edits, and edits that add one of those labels or annotations or
+  change its value. Before Kubernetes 1.28, it refuses every `PreviewSession`
+  update then, other than writes to its status, finalizer removals included.
+
+
+### Added
+
+- Added `noFilterQueues` to the queue split status: the queues a session listed
+  without a filter that the split config gives no `keyJqFilter` either, so the
+  session receives nothing from them.
+- The operator now reports why it can't start a session's agent, such as an
+  admission policy that denies the agent pod or an agent image that can't be
+  pulled, so the mirrord CLI shows that reason instead of timing out. Only the
+  session's owner can read it.
+
+
+### Changed
+
+- Kafka queue splitting upgrades librdkafka from 2.10.0 to 2.15.0 and moves
+  OpenSSL from 3.6.2 to the 3.5.10 long-term support release.
+- Keep the license through license backend outages: Enterprise 24 hours, Teams
+  and Free 1 hour
+- Refuse a copy target at once, before its target is scaled down, when the
+  operator lacks `create`, `get`, `delete`, `list` or `watch` on pods in its
+  namespace. The operator status no longer shows a refused copy pod watch on a
+  multi-cluster default cluster.
+- When a split RabbitMQ queue holds a message with a NUL byte in a short-string
+  property or header key, or with headers nested 64 or more levels deep, every
+  session on that queue's split fails once the operator reaches the message,
+  and the split is torn down. New sessions fail the same way until the message
+  is consumed, removed or dead-lettered.
+
+
+### Fixed
+
+- Activities scheduled by Temporal workflows during a queue split no longer run
+  eagerly on the worker that scheduled them, bypassing the split's filters.
+- Fixed PostgreSQL branches failing in the sequence step when `dump_args`
+  select only some schemas or tables (`--schema`, `--exclude-table`, and the
+  like) and the source has sequences outside that selection. The branch now
+  restores only the sequences it copied.
+- Fixed an Azure Service Bus topic split replacing the deployed app
+  subscription's `$Default` rule with an accept-all one when it ends, which
+  dropped a `mirrord_route IS NULL` filter set there and let every message past
+  the subscription's other rules. The split now saves the subscription's rules
+  (filters and actions) in its cleanup record and puts them back after the
+  split, and after a crash. While the split runs, the subscription still holds
+  only the split's rule, so its own filters don't apply and their actions don't
+  run. A split whose subscriptions' rules take more than 64 KiB together is
+  refused. Rules that an earlier operator already reset are not recovered: set
+  them again by hand. Downgrade to an earlier operator only when no topic split
+  runs: an earlier operator that ends a split started by this one puts back
+  only an accept-all `$Default` rule, and the subscription's other rules are
+  lost.
+- Fixed apps behind a share link building redirects and OAuth callbacks with
+  the in-cluster address `<service>.<namespace>.svc:<port>` instead of the
+  share link's host. share-ingress now sends `X-Forwarded-Host` with the share
+  link's host, along with `X-Forwarded-For`, `X-Forwarded-Proto` and
+  `X-Forwarded-Port`. Without an `X-Forwarded-Proto` from the ingress in front
+  of share-ingress, the scheme is `https` and the port `443`; with one but no
+  port, the port is the share link's own, or else `80` for `http` and `443` for
+  `https`. An inbound `Forwarded` header gets the same host and scheme in every
+  element. Apps that count trusted proxies in `X-Forwarded-For` see one more
+  hop, the ingress in front of share-ingress.
+- Fixed other subscriptions of a split Azure Service Bus topic getting the
+  split's copies of messages on top of the originals: while a topic split runs,
+  the operator narrows their rules to leave out the split's copies, keeps them
+  narrowed when their owner writes them back (checked every
+  `operator.azureServiceBus.filterCheckIntervalSeconds`, 60 by default), and
+  puts the rules back when it ends. A rule it cannot narrow (such as a
+  correlation filter on a number or a GUID) stays as it is and is named in the
+  session status, and a rule already in the form a split writes, such as
+  `mirrord_route IS NULL`, stays as it is during the split and after it. A
+  subscription created during a split is narrowed when the next session joins
+  the split. Two splits of one topic no longer feed each other's deployed app
+  while both run. Turn the narrowing off with
+  `operator.azureServiceBus.filterOtherSubscriptions: false`.
+- RabbitMQ queue splitting no longer fails a split's broker connection when a
+  temporary channel's close races the broker or the connection closing it.
+- Temporal workers left patched while a split is torn down, or after it ends,
+  keep receiving the real task queue's tasks instead of stalling until their
+  pods are replaced. After an operator restart they stall again until the
+  restarted operator finishes the teardown, up to 10 minutes, or, when the
+  split had already ended, until their pods are replaced.
+- `mirrord subscribe` and the operator's `Message Processing` logs report a
+  queue message once the broker settles it, not on every failed delivery of it.
+  On Kafka, a message whose session left before its copy went out now shows as
+  unmatched to the other sessions.
 
 ## 3.244.0 - 2026-12-10
 
