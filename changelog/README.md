@@ -13,6 +13,70 @@ description: >-
   The release changelog for the mirrord operator.
 ---
 
+## 3.246.0 - 2026-12-16
+
+
+### Infrastructure
+
+- The license server chart takes `sa.roleArn`, which annotates the license
+  server's service account with an AWS IAM role, so that the license server
+  from AWS Marketplace can call AWS License Manager.
+- With `license.awsMarketplace: true` and no license server, the operator Role
+  may create Secrets in the operator namespace and update the Secret
+  `mirrord-operator-aws-marketplace-license`, where the operator keeps its
+  license.
+
+
+### Added
+
+- Added the Helm value `operator.mssqlBranchConfig.toolsImage.registry`, which
+  sets the repository of the mssql-tools image that MSSQL database branches
+  run, for example to pull it from a registry mirror. The tag is always the
+  operator's version.
+- The license server chart installs into the namespace of the Helm release when
+  `namespace` is empty.
+- The license server from AWS Marketplace takes its license from the AWS
+  subscription and renews it as the subscription changes, so on Amazon EKS the
+  license server chart can be installed with `license.awsMarketplace: true` and
+  no license file. Set `sa.roleArn` to give the license server an IAM role that
+  may call AWS License Manager.
+- The operator chart installs into the namespace of the Helm release when
+  `namespace` is empty.
+- The operator from AWS Marketplace takes its license from the AWS
+  subscription, so on Amazon EKS the chart can be installed with
+  `license.awsMarketplace: true` and no license file, license key or cloud API
+  key.
+
+
+### Fixed
+
+- A Kafka queue in a split can read its topic name from a mounted file even
+  when another queue of the split, in a different consumer group, consumes the
+  same topic. Both queues may read it from the same file when each has its own
+  `valueSelector` there; only two queues reading the topic at the same place in
+  one file, or through a `valuePattern` or the whole file, are still refused.
+- Busy clusters no longer fail queue split starts or copy target scale-down
+  after 5 seconds of waiting for the workload patch: both now wait up to 60
+  seconds. After an operator restart, a patch request it had already accepted
+  is handed back from a fresh read instead of waiting for the operator's first
+  list, so a restart under load deletes fewer of them. A patch request deleted
+  during that wait now fails the start as an operator error (500) instead of a
+  conflict (409). For a queue split start, that error and a wait that runs out
+  name the request, and the latter says to search the operator log for it; a
+  copy target's scale-down still reports only that it failed.
+- Fixed RabbitMQ queue splitting when a session starts while a split is
+  draining or within its ttl after the last session left. Neither the new
+  session nor the deployed app got messages, and a message held back at that
+  moment could fail every session on the split once RabbitMQ's
+  `consumer_timeout` passed.
+- Fixed a queue split session started just after its `MirrordSplitConfig` was
+  applied, for a target no other config applied to: one asking for named queues
+  is no longer refused with "no MirrordSplitConfig found", and one asking for
+  every queue (`"*"`, as `mirrord up` does) is now split instead of running
+  unsplit with no error. This holds when the operator's own view of the configs
+  catches up within the lookup's limit (at most 10 seconds); a watch that
+  reconnects for longer still gives the old answer.
+
 ## 3.245.1 - 2026-12-16
 
 Maintenance build.
