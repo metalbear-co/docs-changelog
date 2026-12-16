@@ -13,6 +13,11 @@ description: >-
   The release changelog for the mirrord operator.
 ---
 
+## 3.245.1 - 2026-12-16
+
+Maintenance build.
+
+
 ## 3.245.0 - 2026-12-16
 
 
