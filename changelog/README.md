@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-16T00:00:00.000Z
+lastmod: 2026-12-17T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,176 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.247.0 - 2026-12-17
+
+
+### Security
+
+- Branch databases honour the target-namespace annotation only in the
+  operator's own namespace on a multi-cluster primary that isn't the default
+  cluster, where the CLI writes it. When a primary that isn't the default
+  cluster copies any other branch database to the default cluster, the copy
+  goes to the namespace the branch is stored in. This holds once the primary
+  cluster's operator runs this release. On upgrade, the primary deletes a
+  branch database whose copy an older operator placed in another namespace and
+  whose status that operator already synced back. That copy stays on the
+  default cluster until it expires with no session using it, or until you run
+  `kubectl delete branchdatabase <branch name> -n <annotated namespace>` there.
+- On a multi-cluster primary that isn't the default cluster, such as a
+  management-only one, a preview's creator now needs `create` on
+  `previewsessions` (`preview.mirrord.metalbear.co`) on the primary in the
+  namespace that the session's `mirrord.metalbear.co/target-namespace`
+  annotation names, as `mirrord-operator-user` grants. The operator creates,
+  wakes and reads the logs of the preview's copies in that namespace on the
+  workload clusters. Before, anyone who could create previews in the operator's
+  namespace could name any namespace there. The operator's preview owner
+  webhook checks it on every create, through `mirrord preview` or straight
+  through the Kubernetes API, and on every edit that changes the creator, and
+  refuses the write otherwise. The annotation is set when the session is
+  created: an edit that adds, removes or changes it is refused unless the
+  caller may create `mirrordclustersessions` cluster-wide. The webhook fails
+  closed, so while the primary's operator is down, every edit of the annotation
+  on a session in the operator's namespace is refused, a cluster admin's too. A
+  creator bound to `mirrord-operator-user` with a ClusterRoleBinding passes.
+  One bound with a RoleBinding in the operator's namespace alone needs a
+  RoleBinding in each target namespace on the primary too, where that namespace
+  has to exist. The check runs on the primary's operator alone. A session
+  created before the upgrade is not checked again unless an edit changes its
+  creator. When `mirrord preview start` runs again without the grant and
+  replaces the running preview of the same key and target, it stops that
+  preview before the new one is refused. A `--sync` rerun that reuses the
+  running preview creates nothing, so nothing is checked.
+
+
+### Added
+
+- Traces exported with `operator.otelTraceExportUrl` now show how long the
+  steps of a session connect took, when `operator.otelLogLevel` is `debug`.
+  Copy-target sessions and preview environments show only some of the steps,
+  and not under one span named by the session ID.
+
+
+### Changed
+
+- A system error's text and a failed preview's reason are truncated to 4 KiB in
+  telemetry.
+- A telemetry event too large to fit in a request on its own is dropped with a
+  warning naming its kind, without holding back the events sent with it.
+- A telemetry request carries at most 500 events and stops before its body
+  would pass the 2 MiB limit of the license server and the analytics backend,
+  so a larger `OPERATOR_TELEMETRY_EVENT_BUFFER_SIZE`, or events with unusually
+  long text, send a flush as several requests instead of having it refused. The
+  setting still sets how many events trigger a flush, up to 5,000.
+- After a full telemetry request times out, the operator sends half as many
+  events per request, halving again while full requests keep timing out. Each
+  request accepted at that size doubles it again, up to the largest size below
+  the first one that timed out, and back to full size an hour after the last
+  timeout, so a slow license server works through a backlog instead of timing
+  out on the same events. A timeout of a smaller request, such as a lone
+  heartbeat, leaves the request size alone.
+- The license server stores each batch of operator telemetry with one database
+  statement per table, in chunks on SQLite, instead of one per event, so a
+  batch no longer takes seconds against a PostgreSQL database with network
+  latency.
+- The operator's Kafka forwarder producer is now idempotent by default, which
+  keeps each partition's messages in order through retries, so with MSK IAM
+  authentication the operator needs `kafka-cluster:WriteDataIdempotently`, and
+  with Kafka ACLs on brokers older than 2.8 `IdempotentWrite` on the cluster.
+  To opt out, set `enable.idempotence=false` in the Kafka property list. A
+  property list that sets `acks`, `retries`, `max.in.flight`,
+  `queue.buffering.backpressure.threshold` or `queuing.strategy` to values that
+  rule idempotence out keeps working without it. Without idempotence, a retried
+  message can land after a later one of its partition. A split whose brokers
+  refuse the idempotent producer fails at once, with an error that names the
+  brokers' reason and the opt-out.
+- jq filters (queue splitting's `jq_filter` and `keyJqFilter`, and
+  sessions-manager task filters) now run in separate worker processes, limited
+  to 250 ms of CPU time and 32 MiB of memory per evaluation, so a filter that
+  loops, allocates without bound, or nests too deeply can no longer stall or
+  crash the operator. With the Kafka Streams sidecar, only compiling a
+  `jq_filter` runs in a worker: the sidecar evaluates it in its own process,
+  under its time limit but no memory limit. A filter that reaches a limit fails
+  its session, as one that ran past the time limit did before. A message whose
+  JSON representation is larger than 1 MiB is not evaluated and does not match.
+  The workers take up to 136Mi, so the chart's default operator memory limit is
+  raised from 200Mi to 384Mi; keep that room when setting a lower limit. The
+  BullMQ `jq_time_limit_ms` queue property no longer has an effect and logs a
+  warning. Filters run on jaq 3, where indexing a missing field gives `null`
+  instead of an error, as in jq. A filter that raises an error before its first
+  `true` or `false` doesn't match, as in jq and in the Kafka Streams sidecar;
+  add `?` to a step that can fail, for example `.items[] | .sku? == "A1"`.
+
+
+### Fixed
+
+- A `dbPod.labels` entry for `db-owner-name` or `db-owner-uid` replaced the
+  operator's value on the branch pod, and sessions then failed to find the
+  branch's pod. The operator's values now win on the branch pod.
+- A burst of telemetry events no longer shuts the operator down and restarts
+  its pod: the telemetry sender logs a warning with the number of events it
+  missed and keeps delivering the rest.
+- A hung telemetry request no longer stalls operator telemetry: connecting
+  times out after 5 seconds and a request after 60 seconds, and the events are
+  retried.
+- A telemetry report with a NUL character in its text, such as a client name,
+  no longer fails its whole batch on a license server that uses PostgreSQL,
+  which the operator then resent forever: the license server removes the
+  character before storing the report.
+- At shutdown, the operator keeps delivering telemetry for up to 13 seconds,
+  retrying what it holds and sending the events that the rest of the operator
+  reports while it shuts down, such as sessions ending, without holding back
+  the handover to a standby operator. It logs a warning with the number of
+  events it drops, whether because time ran out or because the license was
+  still unresolved.
+- Azure Service Bus leftover cleanup now also runs for a split start or session
+  join that comes while a cleanup of the same namespace is running.
+- Fixed `env.exclude` patterns such as `*PASSWORD*` dropping the password and
+  other values mirrord builds for a database branch, which kept the app from
+  connecting to its branch.
+- Fixed the operator losing its last OTLP spans and logs when it stops.
+- Kafka queue splitting no longer runs the operator out of memory on a
+  compressed backlog over many partitions, and is no longer limited to a few
+  hundred messages a second: the operator's forwarder and the Java sidecar keep
+  many messages in flight, still committing a message only once every copy of
+  it is delivered, and a message sent again is followed by its partition's
+  later messages, so some arrive twice. The operator's forwarder consumer gets
+  fetch defaults that bound its memory, which a property list can override, and
+  takes neither a property list's `message.max.bytes`, which only its producer
+  uses, nor a `fetch.max.bytes` of 1000000000 or more, which property lists
+  used to need. Sidecar properties that turn its Kafka client's default
+  idempotence off keep working, but a retried message can then land after a
+  later one.
+- Operator telemetry retries a flush that a proxy in front of the license
+  server or the cloud answers with 408 Request Timeout, as it does a 429 or a
+  5xx, instead of dropping its events.
+- Sessions on a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse branch could
+  get the address of another Service next to the branch that carries its
+  `db-owner-name` label, such as one made with `kubectl expose pod`, and then
+  fail to connect. They now get the operator's own Service.
+- Telemetry delivery failures that the operator retries, such as failing to
+  connect to the license server or a connection that a proxy closed while a
+  request was being sent, are logged as warnings instead of errors.
+- The Kafka sidecar no longer logs "Error forwarding records" at ERROR when its
+  forwarder is stopped in the middle of a batch.
+- The chart no longer warns about a missing license key when
+  `license.awsMarketplace` is set.
+- The license server stores the system errors of a batch that an operator
+  resends, because it got no answer, only once, as it already did with the
+  other events. To tell them apart, it adds a nullable `event_id` column and a
+  unique index on it to its `operator_errors` table when it starts.
+- The operator's Kafka forwarder log lines that name a message, and the lines
+  relaying librdkafka's own logs, keep their text in JSON logs, with the
+  message in a `record` field and librdkafka's text in a `log_message` field.
+- When AWS License Manager denies the operator or the license server from AWS
+  Marketplace, the log now says that AWS License Manager may not be set up in
+  the AWS account, not only that the IAM role may be wrong.
+- When the telemetry backend fails, the operator keeps up to ten requests'
+  worth of events for retry, at most 5,000, instead of at most
+  `OPERATOR_TELEMETRY_EVENT_BUFFER_SIZE` events of the failed flush, and keeps
+  no more than that while its license is unresolved. Events past that limit
+  wait in the operator's event queue, which holds 1,024 events and drops the
+  oldest past that, with a warning saying how many.
 
 ## 3.246.0 - 2026-12-16
 
