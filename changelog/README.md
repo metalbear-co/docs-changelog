@@ -13,6 +13,73 @@ description: >-
   The release changelog for the mirrord operator.
 ---
 
+## 3.249.1 - 2026-12-24
+
+
+### Fixed
+
+- A PostgreSQL branch reads the schema and the rows of a database from one
+  snapshot of the source, so a migration that runs during the copy no longer
+  mixes with it. The copy needs a second connection to the source and keeps a
+  transaction open there, and starts over when a table it still had to read was
+  truncated, rewritten, dropped or renamed. When the source allows only one
+  connection or cannot keep the snapshot, the copy runs without one, as before.
+  If jobs on the source often truncate tables, raise the branch's
+  `creation_timeout_secs` (60 by default), since each start copies the data
+  again.
+- Fixed Google Pub/Sub splits failing to start when Pub/Sub is slow to answer
+  or drops a request that creates a temporary topic or subscription.
+- Fixed SQS queue splitting sometimes deleting the temporary queue the deployed
+  workload reads, along with a message in it, when a split ended or when the
+  operator later found a kept queue empty. SQS's message counts can miss a
+  message sent just before them, so the operator now deletes that queue only
+  once it stays counted empty for two minutes, and a count that shows messages
+  or fails starts those two minutes over. A split that ends with that queue
+  empty therefore leaves it for two minutes or more before the operator deletes
+  it, while the split config's `Drained` status reports nothing kept. Meanwhile
+  the operator logs "Unused SQS main output queue counted empty; counting it
+  again before deleting it, since an SQS count can miss a message sent just
+  before it", and then "Unused SQS main output queue stayed counted empty;
+  deleting it".
+- Fixed the mirrord version that the operator names for label targets in
+  multi-cluster sessions. They need mirrord `3.300.0` or later, not `3.301.0`
+  as the error of a primary that runs no workloads and the 3.249.0 changelog
+  say.
+- Fixed the operator deleting a Google Pub/Sub topic or subscription of yours
+  when a split asked for its name and failed to start. This needed a
+  `tmpNameTemplate` without `{{RANDOM}}`. With such a template, the operator's
+  service account now also needs `pubsub.topics.get` on the temporary topics,
+  next to `pubsub.subscriptions.get` on the temporary subscriptions: without
+  them, what the split does not delete itself, for example after a crash or a
+  failed start, stays until you delete it. What an earlier operator version
+  recorded before the upgrade can still be deleted by name.
+- In a multi-cluster setup, a token refresh that Azure rejects with
+  `AADSTS700024` no longer cuts off a workload cluster with `authType: aks`
+  until the operator restarts. That code means that the operator pod's own
+  token had expired or that a clock was off, so the operator now retries, with
+  waits of up to 15 minutes. The warning for a failed refresh now says what to
+  check in the Azure setup.
+- In a multi-cluster setup, one failed lookup of the operator's AWS credentials
+  during a token refresh no longer cuts off a workload cluster with `authType:
+  eks` until the operator restarts. The operator now retries after 1 second and
+  then waits longer after each failure, up to 15 minutes. Each failure logs a
+  warning that says what to check in the IAM setup.
+- With a share domain configured, a preview environment no longer receives
+  requests of a session whose key starts with the preview's key, such as
+  `pr-12` for the preview `pr-1`. Special characters in a key, such as `.` or
+  `+`, only match themselves, so the share link of a preview with `+` in its
+  key works too. For a preview with its own `http_filter`, upper and lower case
+  in a key count as different too. Running previews get the fix when the
+  operator is upgraded. A preview's own `http_filter` still applies as written,
+  and so does the default one that the CLI wrote when it started the preview,
+  until the preview is started again with a newer CLI. A preview and a local
+  session that both use a header filter for the same key now conflict also when
+  the filters are worded differently: a `mirrord exec` session pauses the
+  preview, and a preview can't start while such a session runs. A policy whose
+  `headerFilter` spells out the `.*` parts of the old share filter literally
+  now refuses previews that steal traffic and have share links. Change it
+  before the upgrade, for example to `baggage: .*mirrord-session=.+`.
+
 ## 3.249.0 - 2026-12-24
 
 
