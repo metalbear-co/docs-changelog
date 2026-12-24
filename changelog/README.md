@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-17T00:00:00.000Z
+lastmod: 2026-12-24T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,427 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.248.0 - 2026-12-23
+
+
+### Security
+
+- A `copy.tables` filter of a ClickHouse branch stays inside the filtered
+  copy's query: the branch refuses a filter that holds a second statement, a
+  comment or anything after its expression, before it sends any query to the
+  source. The check is part of the setup program that the branch pod copies
+  from the operator's image, so it holds for a branch once the operator on the
+  cluster that creates the branch runs this release.
+- A `copy.tables` filter of a PostgreSQL or CockroachDB branch with a space
+  past ASCII, such as a no-break space, right after a `?` or `&>` operator is
+  refused: PostgreSQL reads such a space as part of a name, so the filter could
+  end at another place than the check reads. Put a plain space there instead.
+- A `copy.tables` key or filter of a PostgreSQL or CockroachDB branch stays
+  inside the filtered copy's query: the key always names a table, and the
+  branch refuses a filter whose strings or comments the source server could end
+  at another place than the check.
+- A client that hangs up on an SSO request can no longer keep logins with a
+  newly rotated identity provider key failing for longer than a minute. Before,
+  a hang-up cancelled the download of the provider's keys or discovery document
+  but still used up the once-a-minute slot. For the next minute, tokens with an
+  uncached key id were refused, and anyone who could reach the operator's API
+  routes could repeat that every minute. The download now finishes even when
+  its caller hangs up, and the first failed download in a row is logged at
+  warn.
+- The default Flyway and Liquibase migration images no longer carry the
+  critical CVEs of `flyway/flyway:13` (CVE-2026-110879 in the jackson-databind
+  of its Databricks and Couchbase drivers) and `liquibase/liquibase:4.33` (its
+  Temurin 21.0.7 runtime and jackson-databind 2.18.3). A registry set to a
+  patched Liquibase mirror under `migrationImages.liquibase.registry` is no
+  longer needed for that.
+
+
+### Infrastructure
+
+- The `mirrord-operator-preview-copies` ValidatingAdmissionPolicy also refuses
+  writes of the `operator.metalbear.co/preview-kafka-branch-elsewhere`
+  annotation from callers that may not create `mirrordclustersessions`
+  cluster-wide. The operator sets it on the copies of a `default-cluster`
+  preview with Kafka branching, and a copy's `split_queues` policy leaves Kafka
+  out when it carries it; if you apply that policy apart from the chart, add
+  the key to its `annotationKeys`.
+- The chart adds `operator.multiCluster.preview.creatorCheck` (`primary`, the
+  default, or `eachCluster`), which decides whether a multi-cluster primary or
+  each cluster checks who may start a preview. It is rendered as the
+  `OPERATOR_MC_PREVIEW_CREATOR_CHECK` environment variable of the operator on
+  the primary and on every member; no role or binding changes with it. The
+  `mirrord-operator-preview-copies` ValidatingAdmissionPolicy now also refuses
+  writes of the `operator.metalbear.co/preview-synced-from` and
+  `operator.metalbear.co/preview-primary-uid` annotations from callers that may
+  not create `mirrordclustersessions` cluster-wide, as the operator may. The
+  workload clusters bind the primary's check to those uids, so a developer
+  can't make their own preview look like a copy the primary checked; if you
+  apply that policy apart from the chart, add both keys to its
+  `annotationKeys`.
+- The operator's Role `mirrord-operator` in its namespace can patch Services
+  when `kafkaSplitting`, `kafkaBranching` and
+  `kafkaBranchConfig.externalListener` are all set, to apply the external
+  Service of Kafka branch brokers.
+- With `namespaced: true`, the `mirrord-operator` ClusterRole can now `watch`
+  namespaces, to find the namespaces with the mirrord label. The
+  `mirrord-operator-namespaced` Role is now a ClusterRole with the same name,
+  and its RoleBindings are now named `mirrord-operator-namespaced-binding`.
+- With `operator.previewEnv` on, the chart installs the
+  `mirrord-operator-preview-owner` MutatingWebhookConfiguration, without
+  webhooks, and the `mirrord-operator` ClusterRole gets `get` and `patch` on it
+  by name. The operator registers its PreviewSession owner webhook there
+  instead of in `mirrord-operator-pod-mutator`, which the chart still installs
+  and grants `get` and `patch` on with previews on, so the operator can remove
+  the entry that versions from 3.245.0 registered there. The chart leaves the
+  configuration out when `operator.imageTag` is a plain version older than
+  3.248.0, whose operator registers the webhook in
+  `mirrord-operator-pod-mutator` instead. Under a chart without the
+  configuration, the operator registers the webhook in
+  `mirrord-operator-pod-mutator` with `failurePolicy: Ignore`, so while the
+  operator can't answer, a PreviewSession created straight through the
+  Kubernetes API keeps the owner it names and carries no record of the
+  primary's check, so every cluster checks that owner. That entry also replaces
+  a `Fail` one that 3.245.0 to 3.247.0 wrote; apply this release's chart to
+  keep the webhook failing closed.
+
+
+### Added
+
+- Add `operator.kafkaBranchConfig.externalListener` for Kafka branch brokers
+  that clients outside the cluster reach at `status.externalBootstrapServers`.
+- Kafka queue splitting now supports queues in different consumer groups that
+  read one topic from the same value in a mounted file. Each group receives
+  every message, and a session has to use the same filter for these queues. Not
+  supported for Kafka Streams applications.
+- Supported Kafka branching in multi-cluster sessions and `default-cluster`
+  previews. The broker runs on the Default cluster, which needs
+  `operator.kafkaSplitting` and `operator.kafkaBranching` in its chart, and a
+  preview with Kafka branching also needs both on the Primary. The other
+  clusters split none of the session's Kafka queues, and their `split_queues`
+  policies leave Kafka out. A multi-cluster session with `copy_target` and
+  Kafka branching is refused before the copy starts, and a preview with Kafka
+  branching fails under `operator.multiCluster.preview.mode: replicas`.
+- Two Kafka queues of one split can now consume the same topic in the same
+  consumer group, when both use the same client config and the same kind of
+  consumer ID (`groupId` or `appId`). They share one fallback topic, and a
+  session that splits both gets one topic with the messages that match either
+  filter. Kafka does not tie a message to one consumer of a group, so a filter
+  on one of the queues applies to the whole topic.
+- With `namespaced: true`, you can enable mirrord in a namespace without a
+  chart change or a restart: add the label `mirrord.metalbear.co/enabled=true`
+  to the namespace, and bind the `mirrord-operator-namespaced` ClusterRole to
+  the operator's ServiceAccount there with a RoleBinding. To use another label,
+  set `namespaceSelector`. When you remove the label, the operator closes the
+  mirrord sessions in that namespace, and deletes the agents, copy target pods,
+  previews and database branches that it made there. It keeps your
+  `MirrordSplitConfig`s there, but removes its finalizer from them. Keep the
+  RoleBinding until this cleanup finishes. To also create the RoleBindings in
+  `allowedNamespaces` yourself, set `namespacedRoleBindings: false`.
+- `operator.<db>BranchConfig.dbPod.migrationImages.<tool>.tag`, also in each
+  profile's `dbPod`, sets the tag of the Flyway or Liquibase migration image:
+  with a `registry` it replaces the upstream tag `13` or `4.33`, so a mirror of
+  MetalBear's images can follow each release, and without one it tags the
+  default image.
+
+
+### Changed
+
+- A Temporal session whose virtual task queue buffer is full no longer stops
+  the operator's polls of the task queue: the tasks routed to that session past
+  its `max_buffered_tasks` cap (counted for workflow tasks and activity tasks
+  apart) are dropped, while the deployed workload and every other session keep
+  receiving theirs. Temporal dispatches a dropped task again once its timeout
+  is over, as far as the task's retries allow, so a dropped activity spends an
+  attempt, and a dropped legacy query fails at its caller's deadline. The
+  operator logs `Session virtual queue buffer is full, dropping the tasks
+  routed to it` at the first drop and at most once a minute after, with the
+  count of drops. A full main virtual task queue still holds the polls, with
+  the same `Virtual queue buffer is full, pausing polls of the original task
+  queue` warning. Buffered tasks whose Temporal timeout is over leave the
+  buffer instead of reaching a worker, so a session's buffer no longer fills up
+  with timed-out copies of the same tasks. A workflow task past its third
+  attempt whose history is too long for one page has no timeout the operator
+  can read, as Temporal's backoff is only in the last page, so it stays until a
+  worker takes it or the next task of its workflow run replaces it. From a
+  workflow task's fourth attempt, Temporal adds a backoff of up to 10 minutes
+  by default to its timeout, so a dropped workflow task can take that long to
+  come back.
+- Flyway and Liquibase branch migrations run
+  `ghcr.io/metalbear-co/mirrord-flyway` and
+  `ghcr.io/metalbear-co/mirrord-liquibase` by default, published with each
+  operator release under its version, on Java 21 with only the PostgreSQL,
+  MariaDB and SQL Server drivers; Liquibase stays on 4.33, the last release
+  under the Apache License 2.0, and the default images run as uid 1001. A
+  registry in
+  `operator.<db>BranchConfig.dbPod.migrationImages.<tool>.registry`, and in
+  each profile's `dbPod`, is still used with the tags `13` and `4.33`, so an
+  existing mirror keeps working.
+- In a multi-cluster setup on the default
+  `operator.multiCluster.preview.creatorCheck: primary`, `mirrord preview logs`
+  checks `pods/log` on the primary only, in the target's namespace, wherever it
+  checked it on the workload clusters before. Readers who were granted
+  `pods/log` on the workload clusters need it on the primary too (create the
+  namespace there first when the primary runs no workloads). With `eachCluster`
+  on the primary, it asks each cluster that holds a copy, as before.
+- In a multi-cluster setup, the primary decides who may start a preview, as it
+  already does for a mirrord session: it refuses the create, and a developer's
+  later edit that changes the preview's creator, target or workload namespace,
+  unless the creator may `get` and `proxy` the target in `targets` on the
+  primary. Workload clusters on the default setting then run the preview
+  without asking their own RBAC, and so does a primary that runs the preview's
+  pods itself (one that is also the Default cluster). So a developer who may
+  use a target can preview it even when they may not `get` the workload or the
+  ConfigMaps and Secrets its pods read, as with a mirrord session on that
+  target. Set `operator.multiCluster.preview.creatorCheck` to `eachCluster` on
+  a cluster to keep checking the creator there against that cluster's own RBAC,
+  as 3.245.0 to 3.247.0 did; set on the primary, every workload cluster checks,
+  for a preview the primary marked earlier once the primary next starts or
+  writes it. A "may not use target" refusal on such a cluster names the
+  setting. Upgrade the primary first, then the workload clusters in any order:
+  a workload cluster older than 3.248.0 keeps checking on its own, and a new
+  one trusts only a record tied to the primary's preview its copy came from,
+  which an older primary never writes, so under one it checks on its own too. A
+  primary from 3.239.0 to 3.247.0 still accepts a record a developer writes,
+  which an upgraded primary's start check then removes when it names another
+  creator or target or its creator fails. A preview created before the upgrade
+  carries no record until the primary's webhook sees an update of it (a spec
+  change, or an operator-written key added or changed, such as the list of
+  clusters it copies to; status writes don't count), so the workload clusters
+  keep checking it themselves. At its start and again 10 minutes after that
+  first check, a primary on the default setting checks the creator of every
+  preview that carries a record again and removes the record when the creator
+  fails, keeping it while the check gets no answer (an authorizer that fails to
+  decide included), and a primary set to `eachCluster` removes every record.
+  That covers a record a developer wrote through a primary from 3.239.0 to
+  3.247.0, or through such a pod during a rolling upgrade, before that second
+  check. A copy whose record goes is started again on a workload cluster set to
+  `primary`, which then checks the creator itself, so it usually fails there,
+  since the creator has no binding on that cluster; one set to `eachCluster`
+  already checks. A primary that is also the Default cluster starts its own
+  preview again the same way, with the full check on the primary. When a
+  preview's check of its creator on its own cluster gets no answer, for the
+  target or for what its pods read, the preview fails with a message that says
+  this may pass, after a few more tries for the target. It no longer asks for
+  `create` on `subjectaccessreviews` then.
+- PostgreSQL branch init fails when `dump_args` has `--section`; remove it.
+- PostgreSQL branches leave `--clean` and `--if-exists` out of `dump_args`.
+- PostgreSQL full copies fail with `-s` in `dump_args`; use mode `schema`.
+- `copy.tables` filters of a ClickHouse branch that worked before may now be
+  refused after the upgrade, and the branch then fails with a message that
+  names what was refused. To keep such a branch working, write the filter as
+  one expression with no `LIMIT`, `ORDER BY`, `SETTINGS` or `FORMAT` clause
+  after it, drop any `#` and any `--` or `/*` comment outside a string, write
+  text as a `'...'` string rather than a `$$...$$` heredoc or a curly-quoted
+  string, put a name that holds a `$` or a character past ASCII, and a
+  curly-quoted name, in backticks, use plain spaces between tokens, keep
+  backslashes out of quoted names and of hex and `n'...'` strings, write a
+  binary `b'...'` string as a `'...'` string with `\x` escapes, and write a
+  `cond ? a : b` choice as `if(cond, a, b)`. ClickHouse syntax that the check
+  can't parse is refused too: write `INTERVAL '7 day'` as `INTERVAL 7 DAY`,
+  `t.1` as `tupleElement(t, 1)` and `0b101` as `5`, and drop aliases such as
+  `(id AS x)`; `GLOBAL IN` is refused.
+- `copy.tables` filters of a PostgreSQL or CockroachDB branch that worked
+  before may now be refused after the upgrade, and the branch then fails with a
+  message that says what to change. To keep such a branch working, drop any
+  `--` or `/*` comment from the filter and put a space between an operator and
+  a `-` that follows it, start no token with a `$` outside a string other than
+  a dollar quote with no tag or a tag of letters, digits and `_` that starts
+  with a letter or `_` (so `$€$...$€$`, `$a€$...$a€$` and `$1$...$1$` are
+  refused), put a space after a `?` or `&>` operator, and keep backslashes out
+  of byte, bit, hex and national strings (`b'...'`, `x'...'`, `n'...'`). On
+  PostgreSQL, where `connection_settings` or the source turns
+  `standard_conforming_strings` off, also write a string that holds a
+  backslash, and any `U&'...'` string, as `E'...'` (where a `U&'...'` string's
+  `\XXXX` becomes `\uXXXX`), or set `standard_conforming_strings` to `on` in
+  `connection_settings`, which then reads every backslash in a plain string as
+  a plain character.
+
+
+### Fixed
+
+- A PostgreSQL branch's filtered copy (a `copy.tables` entry with a `filter`)
+  now loads the source's exact values: under a source `DateStyle` such as `SQL,
+  DMY`, dates no longer load with day and month swapped or fail the branch with
+  `date/time field value out of range`; floats from a source with
+  `extra_float_digits` at 0 or below are no longer rounded to 15 digits;
+  `sql_standard` intervals no longer load with a flipped sign; and an
+  inheritance child keeps each value in its own column. A branch of a LATIN1 or
+  WIN1252 source with non-ASCII text, filtered or not, no longer fails in
+  `pg-branch-init` with `stream did not contain valid UTF-8`. A filtered copy
+  of a table that other tables inherit from with `INHERITS` (not a partitioned
+  table) now copies only that table's own rows, as `pg_dump --table` does,
+  where before it also copied its children's rows into it; a child's rows reach
+  the branch only when the child is copied too, such as with its own entry in
+  `copy.tables`. A filter that turns a date, time or float into text sees it in
+  ISO form with full digits. A `SQL_ASCII` source still needs its text to be
+  valid UTF-8.
+- A rollback of the operator chart to a version before 3.245.0 with queue
+  splitting on no longer leaves a PreviewSession owner webhook behind that
+  refuses PreviewSession writes. Before, the API server refused PreviewSession
+  creates and edits with `failed calling webhook` until someone removed the
+  entry by hand. The webhook now has a MutatingWebhookConfiguration of its own,
+  `mirrord-operator-preview-owner`, which a Helm rollback or an uninstall
+  deletes. The upgraded operator removes the entry earlier versions left in
+  `mirrord-operator-pod-mutator`. Under an older chart that installs
+  `mirrord-operator-pod-mutator` (queue splitting on), it keeps its entry
+  there, as those versions do, but set to let PreviewSession writes through
+  while the operator can't answer, so a rollback that leaves it there refuses
+  nothing. While the operator can't answer under such a chart, a PreviewSession
+  created straight through the Kubernetes API keeps the owner it names; this
+  release's chart installs the webhook's own configuration, which refuses those
+  writes. It also changes an entry those versions left there the same way.
+- A temporary Kubernetes API error (a 5xx, a 429 or a dropped connection) while
+  the operator reads a database branch's connection settings off the target now
+  retries the branch instead of deleting it as failed.
+- An operator that uses a license file without a license key now notices a
+  renewed, replaced or deleted file within about a minute, however many
+  sessions start. Before, sessions starting more than once a minute could put
+  the check off.
+- Database branches with Cloud SQL IAM auth now detect the target's Cloud SQL
+  Auth Proxy when its instance comes from an env var, such as
+  `$(INSTANCE_CONNECTION_NAME)` filled from a Secret, instead of connecting to
+  `127.0.0.1` with no proxy.
+- Developers whose RBAC is bound on a multi-cluster primary alone can start
+  previews again once the primary and then each workload cluster run this
+  release with the default `creatorCheck: primary`; from 3.245.0 every workload
+  cluster refused them with "may not use target".
+- Fail previews and new branches a ResourceQuota can never admit with its
+  refusal, and record a full quota's refusal on Ready.
+- Fixed Azure Service Bus management requests with Entra ID auth waiting with
+  no limit when the identity provider doesn't hand out a token. Such a request,
+  a split start's included, now fails after 30 seconds.
+- Fixed Azure Service Bus splits failing to start when Service Bus briefly
+  throttles or fails a request that creates, changes or deletes a queue,
+  subscription or rule.
+- Fixed Azure Service Bus splits that silently stopped forwarding messages when
+  Service Bus stopped answering on a connection it kept open. The operator now
+  gives such a wait up and carries on with a new connection. When a forwarder
+  fails to open a receiver, to accept a session or to receive, it warns at the
+  first failure of an outage and every 15 minutes while it lasts. A failure
+  whose try started within a minute after the forwarder's last failures ended
+  belongs to the same outage. After such a failure it waits 2 seconds before
+  its next try, and twice as long after each further failure in a row, up to a
+  minute. Before, it waited 2 seconds after a failed open or accept and tried a
+  failed receive again at once. Unanswered receives, forwards and lock renewals
+  warn each time and let go at once. Unanswered sends to an entity, and
+  unanswered closes of its senders, warn once per outage of that entity, and
+  each message the forwarder gives back after its last try warns too. While it
+  forwards, a forwarder logs `Forwarded messages` with the count at info level,
+  at most every five minutes. A forwarder of a queue or subscription without
+  sessions and without traffic opens a new connection every five to six
+  minutes. A message can reach the app twice when its forwarding was given up
+  after the send.
+- Fixed Kafka client configs whose `Secret` read, and property lists whose
+  `Secret` or `ConfigMap` read, fails in a way that may clear, such as a 5xx
+  answer or a dropped connection, or gets no answer at all: they now read
+  `SourceUnavailable` and are checked again about every 30 seconds while the
+  failure may still clear. Before, a client config read `Unresolvable` and a
+  property list `SourceUnreadable`, with no timed recheck, and a read with no
+  answer left either with no verdict.
+- Fixed SQL Server database branches that fail because the source database
+  refuses the connection or the login: the branch's error now includes what
+  `sqlcmd` reported, such as `Login failed for user`. Before, it only said that
+  the source did not become ready after 10 attempts.
+- Fixed SQS and Azure Service Bus messages that match a session going to the
+  deployed app while the operator shuts down.
+- Fixed SQS and NATS queue splitting deleting the queue or stream the deployed
+  workload reads when the split ended, along with the messages still in it, or
+  when the operator could not check how many messages it held. The operator now
+  keeps that queue or stream instead, names it in the split config's `Drained`
+  status with its message count, or says the count is unknown, and deletes it
+  once it is empty (for NATS, once its consumer has nothing left to process).
+  An SQS split whose queue cannot be counted also waits for the workload to
+  consume it, as it does for a queue with messages, until `drainTimeout` or 10
+  minutes of failed counts in a row, whichever comes first. Splits that were
+  already running when the operator was upgraded get the same handling once the
+  new operator resumes them. A NATS split config whose `tmpNameTemplate` has no
+  `{{RANDOM}}` gives every split and session the same stream names, so while a
+  kept stream is there, the next split of that config fails to start with an
+  error that names the stream and leaves it as it is, and so does a second
+  session of one split.
+- Fixed a Kubernetes API request of the operator sometimes hanging for up to
+  five minutes behind a watch, which delayed a session, a queue split or a
+  database branch.
+- Fixed a deleted `MirrordSplitConfig` disappearing before its split sessions
+  ended.
+- Fixed a split of a Kafka topic and a Temporal task queue of one name: after
+  an operator restart the deployed app got no Kafka messages and the split
+  stayed draining. A split an older operator saved with the Temporal output
+  under that name is built again, which ends its running sessions.
+- Fixed database branches, their migrations and their snapshots failing on the
+  first failed sign-in to an image registry, on nodes with containerd and
+  Kubernetes 1.32 or newer. The pull now gets half a minute, so wrong registry
+  credentials are reported that much later.
+- Fixed mirrord sessions failing with "Proxy error, connectivity issue or a
+  bug: unexpected response" after a target pod was replaced, when the
+  application used a file it had opened before the replacement while other file
+  operations were still in progress. The application now gets the expected
+  error for that file, and its other file operations get their own results.
+- Fixed previews closing after a minute while their first agent was still
+  starting, when `startup_timeout` gives it longer.
+- Fixed previews with `client_cert_source: target` failing to start when the
+  mirrord agent on the target's pod was lost while it read the certificate.
+- Fixed refused first connections to new PostgreSQL, MySQL, MariaDB, MongoDB
+  and ClickHouse branches, which crashed apps that connect once at startup. A
+  new branch is reported ready once its address takes connections, which adds a
+  few seconds and at most 15 seconds after its pod is ready.
+- Fixed regex `jq_filter`s timing out after the Kafka sidecar starts.
+- Fixed split configs getting no verdict or a stale one, and deletions hanging
+  in `Terminating`, while unrelated workloads change.
+- Fixed the `Accepted` condition of TLS steal configs and Kafka client configs,
+  and the `Superseded` condition of Kafka topics consumers, staying missing or
+  stale while other configs got status updates. Namespaced TLS steal configs
+  and topics consumers no longer wait on other namespaces, nor Kafka client
+  configs on unrelated ones.
+- Fixed the operator getting an Azure Service Bus namespace throttled, so that
+  the apps on it saw "server busy" errors, when it started with many running
+  topic splits. The passes that read and narrow the rules of a topic's other
+  subscriptions, and that no session waits for, now work on at most 16
+  subscriptions at a time per namespace in each operator, so every cluster of a
+  fleet, and every operator that shares the namespace, has its own 16. After
+  Service Bus answers a management request with 429 or 503, these passes send
+  nothing for the wait its `Retry-After` asks for, ten seconds at most and when
+  it names none. The requests that waited it out then go one at a time, and so
+  do the ones that come while they do, until the line is empty or 16 answers in
+  a row were not busy. Under steady load the line may never empty, so the 16
+  answers are what ends it then. When a split's cleanup puts the rules of a
+  subscription back and the namespace is busy, it tries again 30 seconds later
+  rather than wait, so a split that starts on the same subscription meanwhile
+  keeps its rule. A rule that its owner wrote back can so be narrowed again
+  later than `filterCheckIntervalSeconds` says, and a subscription created
+  during a split can be narrowed later, so it gets the split's copies for
+  longer.
+- Fixed the teardown of an Azure Service Bus split that waited forever for its
+  queues and subscriptions to drain when Service Bus did not answer the drain
+  check. The teardown now waits up to ten minutes of such checks in a row, or
+  up to its `drainTimeout` when that is shorter, for all of them at the same
+  time. A check that fails counts the same way. It then goes on as if the
+  entity were empty: a temporary queue is deleted with whatever it still holds,
+  and the app's own subscription is kept. Before, a failed check counted a
+  queue or subscription without sessions as empty at once. A queue or
+  subscription without sessions that is gone, or that the operator may not
+  read, still counts as empty at once.
+- Full PostgreSQL branch copies (`all`, no table filters) keep rows mentioning
+  cloud extensions.
+- Label-target previews now work with live target pods that use topology spread
+  constraints with `matchLabelKeys`.
+- Multi-cluster previews no longer delete or take over a preview of the same
+  name on the other workload clusters that is not their own copy. A
+  queue-splitting preview whose name is taken on such a cluster fails instead.
+- PostgreSQL branch init no longer loads whole dumps into memory, and no longer
+  cuts a function body that names a cloud extension such as `aws_s3`.
+- PostgreSQL branches keep schemas whose names contain a cloud extension name.
+- The license server migrates CI and preview sessions when
+  `database.migrateFromSqlite` is set. It used to exit at startup if its SQLite
+  database held any.
+- The operator no longer becomes unlicensed when it fails to read its mounted
+  license file once. It tries again, and keeps the license it has for up to 24
+  hours while the file can't be read, unless it restarts. A deleted, invalid,
+  expired or revoked license still stops working as before.
+- The operator no longer logs an hourly warning that its license issuer is
+  expiring, which renewing the license didn't clear. An issuer's expiry doesn't
+  affect licenses, which stay valid until they expire themselves.
 
 ## 3.247.0 - 2026-12-17
 
