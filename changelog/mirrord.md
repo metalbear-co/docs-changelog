@@ -1,7 +1,7 @@
 ---
 title: mirrord Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-12-17T00:00:00.000Z
+lastmod: 2026-12-24T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,79 @@ tags:
 description: >-
   The release changelog for the mirrord CLI.
 ---
+
+## 3.300.0 - 2026-12-23
+
+
+### Added
+
+- Supported `feature.kafka_branch` in multi-cluster sessions (operator
+  `3.249.0` on the Primary).
+- Supported label targets in multi-cluster sessions: with operator `3.249.0` or
+  later on the Primary, the session runs on every workload cluster that has a
+  pod with the labels.
+
+
+### Changed
+
+- Changed where a session with a label target runs when `multi_cluster` is
+  unset and the Primary runs operator `3.249.0` or later: on every workload
+  cluster with a matching pod, instead of on the Primary cluster only. Its
+  environment variables, files, DNS and outgoing traffic then use the Default
+  cluster when that has a matching pod, and otherwise the first cluster by name
+  that does. Set `multi_cluster` to `false` to keep it on the Primary cluster.
+- On Windows, mirrord reads files under `\Windows`, `\Users`, `\Temp` and
+  `\ProgramData` from the local machine by default on every drive.
+- The `mirrord-up`, `mirrord-beyond`, `mirrord-kafka`, `mirrord-temporal` and
+  `mirrord-propagation-discovery` skills tell AI agents to validate each
+  mirrord config they write before presenting it: with the `validate_config`
+  tool of `mirrord mcp` when it's connected, otherwise with `mirrord up list -f
+  <file>` for a `mirrord-up.yaml` and `mirrord verify-config <file>` for a
+  `mirrord.json`.
+- `mirrord preview start`, `mirrord preview up` and `mirrord preview sync`
+  print why a timed-out preview was not ready.
+
+
+### Fixed
+
+- A session started from VS Code or JetBrains reports that it's still starting
+  every 20 seconds while it waits for branch databases, a target copy, or the
+  operator to restart the target or split its queues, so plugin releases that
+  time out only on silence no longer cut such a start off after 2 minutes.
+- Closing a listening socket whose port `feature.network.incoming.port_mapping`
+  maps to another port of the target stops mirrord from stealing or mirroring
+  that port, instead of leaving it in place until the process exits.
+- Fixed a Kubernetes API request that could hang behind an open watch, by
+  updating `hyper` to 1.13.1.
+- On Windows, `fs.mode: localwithoverrides` reads the pod's service account
+  tokens under `/var/run/secrets` and `/run/secrets` from the target by
+  default, as on Linux and macOS, so the app authenticates as the target
+  workload instead of failing to find the token locally.
+- On Windows, mirrord reuses the pod hostname after the first successful lookup
+  in each process, avoiding repeated requests to the cluster.
+- The config docs of `ttl_secs` now say that only operators before 3.156.0 cap
+  a database branch TTL at 15 minutes.
+- The configuration reference for PostgreSQL and CockroachDB database branches
+  now says when a `copy.tables` key needs the schema name, such as
+  `schema_a.orders`.
+- When mirrord can't load its config file, the error names the file, and when
+  it can't read the file, it also gives the reason. For example, for a `C:\`
+  path that mirrord can't open when it runs in WSL, `mirrord verify-config` and
+  `mirrord exec -f` report ``failed to read config from file
+  `C:\cfg\mirrord.json`: No such file or directory (os error 2)`` instead of
+  only "failed to read the file".
+- `close()` on a remote file returns the error the target's filesystem reports
+  on close, such as `ENOSPC` from a filesystem that writes data out on close,
+  instead of always succeeding. This needs an agent from this release or later.
+  With an older agent, `close()` keeps reporting success. `dup2()` or `dup3()`
+  of a local file descriptor over one that refers to a remote file no longer
+  leaves mirrord treating it as the remote file.
+- `dup2()` or `dup3()` over the last file descriptor of a listening socket
+  stops mirrord from stealing or mirroring the socket's port, instead of
+  leaving it in place until the process exits.
+- `mirrord preview sync` marks the code sync step as done when the preview is
+  ready or idle.
+  Pressing Ctrl-C during `--watch` also marks the watch step as done.
 
 ## 3.299.0 - 2026-12-17
 
@@ -8511,16 +8584,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/aed29bef696e98a30ebb6f5998a93e6dcd30e20b/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/aed29bef696e98a30ebb6f5998a93e6dcd30e20b/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/aed29bef696e98a30ebb6f5998a93e6dcd30e20b/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -8561,7 +8634,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/aed29bef696e98a30ebb6f5998a93e6dcd30e20b/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/TELEMETRY.md) for more information.
 
 ### Changed
 
