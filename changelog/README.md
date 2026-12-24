@@ -13,6 +13,126 @@ description: >-
   The release changelog for the mirrord operator.
 ---
 
+## 3.249.0 - 2026-12-24
+
+
+### Infrastructure
+
+- The ClusterRole `mirrord-operator-envoy-remote` on the workload clusters of a
+  multi-cluster install now grants the primary operator `get` on `jobs` and
+  `cronjobs` also when no database branching is enabled, since a session copies
+  a Job or a CronJob from the cluster that has it.
+- The `mirrord-operator-preview-copies` ValidatingAdmissionPolicy also refuses
+  writes of the `operator.metalbear.co/preview-kafka-branch-relay` annotation
+  from callers that may not create `mirrordclustersessions` cluster-wide. The
+  operator sets it on the copies of a multi-cluster preview that reach the
+  Default cluster's Kafka broker through a relay. If you apply that policy
+  apart from the chart, add the key to its `annotationKeys`.
+- With `kafkaSplitting` and `kafkaBranching` on, the operator's ClusterRole can
+  `delete` `mirrordclusterkafkabranches`. In a multi-cluster install, the
+  ClusterRole `mirrord-operator-envoy-remote` on the workload clusters grants
+  the primary operator `get`, `list`, `watch`, `create`, `patch` and `delete`
+  on them, a primary that runs workloads can port-forward to the broker pods of
+  its own cluster and, with preview environments or any kind of branching on,
+  `get` and `list` `branchtunnels`, the tunnel endpoint of its own operator,
+  and the operator's Service and Deployment on every workload cluster open port
+  4980, which the Kafka branch relay pods in the operator's namespace connect
+  to. If your network policies limit traffic inside that namespace, allow the
+  relay pods to reach that port.
+
+
+### Added
+
+- A multi-cluster session now starts only on the workload clusters that have
+  its target, instead of failing when one of them does not. To find them, the
+  primary asks its workload clusters for the target when a session starts, and
+  a cluster that does not answer within 10 seconds fails that start with its
+  name. When the default cluster does not have the target, the first cluster by
+  name that has it answers the session's file, environment and DNS requests and
+  carries its outgoing traffic. That cluster also creates the temporary queues
+  when the session splits queues. Such a session can use database branching
+  only with `operator.multiCluster.dbBranches.location` set to
+  `target-cluster`; the primary refuses it otherwise. A session with
+  `copy_target` runs its copy on that cluster too, and `scale_down` scales the
+  target down on every cluster that has it. Only the primary's operator needs
+  this version, with two exceptions. Copying a Job or a CronJob off the default
+  cluster needs the workload cluster's chart upgraded too, and Kafka branching
+  off the default cluster needs the operators of the default cluster and of the
+  target's cluster upgraded too.
+- In a multi-cluster install, a preview now runs only on the workload clusters
+  that have its target. When the default cluster does not have the target, the
+  preview runs from the first cluster by name that has it. Such a preview can
+  use database branching only with `operator.multiCluster.dbBranches.location`
+  set to `target-cluster`, and then runs where its branches were built.
+  `mirrord preview status`, `logs` and `wake`, and code sync, follow the
+  preview to that cluster. A preview that no cluster can run fails at once with
+  the reason, such as a target that no cluster has. Before, a preview whose
+  target was not on the default cluster failed, and a cluster without the
+  target got a copy that could not start. Only the primary's operator needs
+  this version, and `operator.previewEnv` must be on in the charts of the
+  primary and of every cluster that has the target.
+- In a multi-cluster install, database branches can be built on a cluster that
+  has the target instead of always on the default cluster. Set
+  `operator.multiCluster.dbBranches.location` to `target-cluster` in the
+  primary's chart: a branch is then built on the default cluster when it has
+  the target, and otherwise on the first cluster by name that has it. The
+  branching values, such as `operator.pgBranching`, must be on in the charts of
+  the default cluster and of every cluster whose targets use branches. The
+  default, `default-cluster`, keeps building every branch on the default
+  cluster, and a branch stays on the cluster that built it when the value
+  changes. Sessions that share a branch `id` need targets that run on one same
+  cluster.
+- In a multi-cluster install, sessions and previews with Kafka branching can
+  also run on a workload cluster other than the Default one, and
+  `operator.multiCluster.preview.mode: replicas` no longer fails such a
+  preview. They share the broker of their session key on the Default cluster:
+  the operator of the other cluster starts a relay pod in its own namespace,
+  which reaches the broker through the Primary. That cluster also needs
+  `operator.kafkaSplitting` and `operator.kafkaBranching` in its chart, and the
+  Primary, the Default cluster and that cluster all need this version of the
+  operator and its chart.
+- Supported label targets in multi-cluster sessions. With mirrord `3.301.0` or
+  later, the session runs on every workload cluster that has a pod with the
+  labels, which needs operator `3.192.0` or later there. Sessions from an older
+  mirrord keep running on the primary cluster only, and a primary that runs no
+  workloads keeps refusing them. A target that is a Service with no pods on a
+  cluster now leaves that cluster out of the session, instead of failing it.
+
+
+### Fixed
+
+- A branch database or a preview that a multi-cluster primary puts on a cluster
+  that is itself the primary of another fleet now stays on that cluster.
+  Before, that cluster sent it on to its own default cluster, and `mirrord
+  preview` looked for the preview's status and logs there. Upgrade both
+  primaries.
+- Fixed previews and database branches of a label, Service or pod target being
+  refused for users who may not read the ConfigMap `kube-root-ca.crt`, which
+  Kubernetes adds to every running pod and which holds only the cluster's
+  public certificate.
+- Multi-cluster sessions now follow the client's `profile` and
+  `on_concurrent_steal` settings on every cluster. A policy with
+  `requireProfile` no longer refuses a multi-cluster session that uses a
+  profile.
+- On a multi-cluster primary that runs workloads and is not the default
+  cluster, a preview no longer disappears right after it is created, and no
+  longer takes a second seat. The primary's own operator also started on a
+  preview that another cluster runs, and the preview was deleted when the
+  primary's status arrived before the copy on that cluster did. On such a
+  primary, the copy of a preview that splits queues no longer replaces the
+  preview on the default cluster, and deleting that copy no longer deletes the
+  preview. Only the primary's operator needs this version.
+- Two multi-cluster primaries that share a workload cluster no longer end each
+  other's `copy_target` sessions there. Each primary now takes over and deletes
+  only the copied pods that it made, once all of them run this version. A
+  copied pod that an older primary left on a workload cluster other than its
+  own and that no session uses is no longer deleted, since it does not say
+  which primary made it. One made with `scale_down` can still receive the
+  target's requests. After the upgrade, once no older primary is left and no
+  `copy_target` session runs, delete such pods with `kubectl delete pod -A -l
+  'operator.metalbear.co/type=mc-copy-target,!operator.metalbear.co/copy-target-primary'`
+  on each workload cluster.
+
 ## 3.248.0 - 2026-12-23
 
 
