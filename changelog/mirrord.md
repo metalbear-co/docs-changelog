@@ -1,7 +1,7 @@
 ---
 title: mirrord Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-12-24T00:00:00.000Z
+lastmod: 2026-12-25T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,24 @@ tags:
 description: >-
   The release changelog for the mirrord CLI.
 ---
+
+## 3.300.1 - 2026-12-24
+
+
+### Fixed
+
+- Fixed mirrord crashing under `gVisor` with syscall patching enabled, by
+  upgrading Frida to 17.32.3.
+  [#5532](https://github.com/metalbear-co/mirrord/issues/5532)
+- The default HTTP filter of `mirrord preview` and `mirrord up` no longer
+  accepts requests of a session whose key starts with your key, such as `pr-12`
+  when your key is `pr-1`. It matches the `baggage` entry
+  `mirrord-session=<key>` as a whole, and special characters in the key, such
+  as `.`, only match themselves. For previews this needs operator `3.250.0` or
+  newer on every cluster, and a running preview keeps its old filter until you
+  start it again. A policy whose `headerFilter` spells out the `.*` parts of
+  the old default literally now refuses these sessions. Change it before you
+  upgrade mirrord, for example to `baggage: .*mirrord-session=.+`.
 
 ## 3.300.0 - 2026-12-23
 
@@ -8584,16 +8602,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -8634,7 +8652,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/685a325d9779cfa292438bbc3ee1279be60121c3/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/TELEMETRY.md) for more information.
 
 ### Changed
 
