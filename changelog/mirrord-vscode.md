@@ -1,7 +1,7 @@
 ---
 title: VS Code Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-11-25T00:00:00.000Z
+lastmod: 2026-12-25T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,25 @@ tags:
 description: >-
   The release changelog for the mirrord VS Code extension.
 ---
+
+## 3.76.0 - 2026-12-25
+
+
+### Added
+
+- Added commands to log in to, log out of and list operator logins.
+
+
+### Fixed
+
+- A `mirrord.autoUpdate` version written with a "v" prefix, such as
+  `"v3.70.1"`, now uses the installed mirrord 3.70.1 or downloads it, instead
+  of failing to match and requesting a release tag that doesn't exist.
+- A session's start no longer fails after 2 minutes while mirrord still reports
+  progress, such as while it waits for a branch database or the operator
+  restarts the target. It fails only when mirrord prints nothing for 2 minutes,
+  and stops the mirrord process when it does. A start can also be cancelled
+  from its progress notification.
 
 ## 3.75.1 - 2026-11-25
 
@@ -1914,16 +1933,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord-vscode/blob/47e131c19b5a7f60ecaba1ed66ef99f7bc7f7fcd/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord-vscode/blob/8922facff7bd8b2b47cc41af2c070638c7411c8d/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord-vscode/blob/47e131c19b5a7f60ecaba1ed66ef99f7bc7f7fcd/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord-vscode/blob/8922facff7bd8b2b47cc41af2c070638c7411c8d/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord-vscode/blob/47e131c19b5a7f60ecaba1ed66ef99f7bc7f7fcd/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord-vscode/blob/8922facff7bd8b2b47cc41af2c070638c7411c8d/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -1964,7 +1983,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord-vscode/blob/47e131c19b5a7f60ecaba1ed66ef99f7bc7f7fcd/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord-vscode/blob/8922facff7bd8b2b47cc41af2c070638c7411c8d/TELEMETRY.md) for more information.
 
 ### Changed
 
