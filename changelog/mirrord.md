@@ -1,7 +1,7 @@
 ---
 title: mirrord Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-12-25T00:00:00.000Z
+lastmod: 2026-12-28T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,69 @@ tags:
 description: >-
   The release changelog for the mirrord CLI.
 ---
+
+## 3.301.0 - 2026-12-28
+
+
+### Added
+
+- When the operator delivers share-link requests to your session itself, the
+  Events tab of `mirrord ui` shows the requests that share-link visitors send
+  as "shared".
+- `mirrord exec --share` works with `feature.network.incoming.mode` set to
+  `"mirror"` or `"off"`, so you can share a session without stealing the
+  target's traffic. This needs an operator and a share-ingress that deliver
+  share-link requests to your session itself. With an older one, `mirrord exec`
+  exits with an error that says what to upgrade.
+- `mirrord mcp` also serves the
+  [guides](https://metalbear.com/mirrord/docs/guides), such as those for AI
+  agents, sandboxes, CI, queues and programming languages, through
+  `search_docs`, `read_doc` and `mirrord://guides/<path>` resources.
+- `mirrord preview start` and `mirrord preview up` print each service's
+  per-service share URL as `preview URL` and print the key-level global share
+  URL as `global URL` on the session that holds it. Expanded preview cards in
+  `mirrord tui` show both fields as `SHARE URL` and `GLOBAL URL`. With an
+  operator that mints per-service share hosts, preview services sharing one key
+  each receive a distinct link, including with
+  `operator.shareIngress.stableSlugs: true`. Upgrade the
+  `mirrord-share-ingress` chart before the `mirrord-operator` chart. With an
+  older `mirrord-share-ingress`, the `preview URL` of a key's first preview
+  opens the not-found page while its `global URL` works.
+
+
+### Changed
+
+- With an operator and a share-ingress that deliver share-link requests to your
+  session itself, a request through a share link gets an error page while your
+  app isn't listening on the link's port, instead of the response of the
+  service running in the cluster. While mirrord runs, the page names the ports
+  your app listens on.
+
+
+### Fixed
+
+- `bind()` and `connect()` with a null address fail with `EFAULT`, as they do
+  without mirrord, instead of crashing the process.
+  [#5584](https://github.com/metalbear-co/mirrord/issues/5584)
+- Fixed a crash on Linux x86-64, new in 3.300.1, in programs that call `dirfd`
+  on a remote directory, as Rust's `DirEntry::metadata` does.
+- Fixed the `mirrord operator` install, uninstall and signup commands hanging
+  on a stalled connection. A failed download of the operator manifest is now
+  tried again.
+- The session monitor of `mirrord ui` shows `paused` for a preview environment
+  that a `mirrord exec` session pauses, instead of no state. This needs an
+  operator that reports the pause: with an older one, such a preview keeps the
+  state it had before.
+- Updated the base images and the Debian packages of the agent's and the CLI's
+  images to their latest versions.
+- With operator `3.249.1` or newer on every cluster, `mirrord preview` now
+  sends the default filter that matches the whole session key. mirrord
+  `3.300.1` sent it only from operator `3.250.0`.
+- `mirrord exec --share` works while you're logged in to the operator with
+  `mirrord login`. It failed with "This session has no target namespace, so it
+  has no share link" right after the session connected.
+  Sessions under `mirrord login` also show why an agent couldn't start, instead
+  of only a timeout.
 
 ## 3.300.1 - 2026-12-24
 
@@ -8602,16 +8665,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -8652,7 +8715,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/7177a38eee68c8f184fa222178b0beecfcd1b977/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/TELEMETRY.md) for more information.
 
 ### Changed
 
