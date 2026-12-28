@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-24T00:00:00.000Z
+lastmod: 2026-12-28T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,240 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.250.0 - 2026-12-28
+
+
+### Infrastructure
+
+- With `operator.shareIngress.shareDomain` set, the operator listens on port
+  4981, exposed as the `share` port of the operator Service, for the share-link
+  requests that `mirrord-share-ingress` sends it. The listener doesn't
+  authenticate its callers, so allow only `mirrord-share-ingress` to reach that
+  port, for example with a NetworkPolicy. The `mirrord-share-ingress` chart
+  gets the `shareIngress.operatorUrl` and `shareIngress.operatorCa` values.
+
+  The `mirrordclustersessions` and `previewsessions` CRDs get a status field
+  that says which share links go through the operator. If you apply the CRDs
+  separately from the chart, apply them before you upgrade the operator:
+  without the fields, share links go through the target's Service, and the
+  operator refuses to share sessions in mirror and off mode.
+
+  To roll back, roll back the `mirrord-operator` chart with its CRDs rather
+  than only `operator.imageTag`. An older operator image can't deliver the
+  links that go through the operator, so these links fail for as long as the
+  CRDs keep the fields.
+
+  Before you roll back the `mirrord-operator` or `mirrord-share-ingress` chart,
+  end the share sessions in mirror and off mode. After the rollback, requests
+  to their links reach the target's own application.
+
+
+### Added
+
+- Preview environments mint a per-service share link
+  (`<service>--<key>.<shareDomain>`, or
+  `<service>--<key>-<suffix>.<shareDomain>` when
+  `operator.shareIngress.stableSlugs` is off) for every shareable service under
+  the same preview key when `operator.shareIngress.shareDomain` is set. Each
+  service in a multi-service preview gets its own shareable URL, while the
+  first shareable session under that key keeps the key-level link
+  (`<key>.<shareDomain>`, or `<key>-<suffix>.<shareDomain>` when `stableSlugs`
+  is off). Upgrade `mirrord-share-ingress` together with `mirrord-operator`
+  (ideally `mirrord-share-ingress` first) so per-service share links route
+  without downtime. With mirrord CLI versions before 3.274.0, the key-level
+  link can move to another service when several services are replaced at the
+  same time.
+- Share links can reach the session through the operator instead of the
+  target's Service, so the target's own application never receives a visitor's
+  request. Sessions in mirror and off mode can therefore be shared too, with a
+  mirrord version whose `mirrord exec --share` supports these modes. Such a
+  version uses this path for sessions that steal as well, while links of
+  sessions started with an older mirrord still go through the Service. Share
+  links of previews also use this path, so previews that mirror their ports
+  answer visitors from the preview pod. Upgrade the `mirrord-share-ingress`
+  chart to this release together with the operator. With an older
+  share-ingress, every link goes through the Service, and the operator refuses
+  to share sessions in mirror and off mode and asks to upgrade it.
+- `mirrord subscribe` reports the requests that share-link visitors send to a
+  session with `"mode": "share"`, instead of `"steal"`.
+
+
+### Changed
+
+- A `databaseName` rule in a mirrord policy's `.dbBranching.block` now also
+  limits the row filters in `copy.tables` of the ClickHouse, CockroachDB,
+  MariaDB, MySQL, PostgreSQL and SQL Server branches it is checked against,
+  whatever their source is called. A filter with a subquery, a `UNION`, a
+  comment, a backslash, a function outside the list in the policies docs, or
+  syntax that a plain condition does not have blocks the branch, because the
+  operator cannot tell whether it reads the blocked database. A branch made
+  with such a filter before the upgrade can no longer be used under the rule:
+  rewrite the filter and delete the branch. Branches of targets without such a
+  rule are not affected.
+- A mirrord policy that blocks database branches by `databaseName` now ignores
+  case for SQL Server, MySQL, and MariaDB, so a rule for `orders` also blocks
+  `ORDERS`, including sessions on branches made before the upgrade. On a server
+  that keeps the two apart, the rule blocks both databases.
+- A mirrord policy with a `bucket` rule now also blocks every S3 branch whose
+  source is an access point, whichever bucket that belongs to, since an access
+  point alias got past the rule. This includes sessions and previews on
+  branches made before the upgrade. Use the bucket's own name as the source, in
+  a branch with a new `id`. In a multi-cluster install, upgrade the cluster
+  that builds the branches.
+- File sync in preview environments hashes files faster on arm64 nodes.
+- When a share link goes through the operator, visitors get an error page while
+  the shared application isn't listening on the link's port, instead of the
+  target's response. For a local session, the page names the ports the
+  application listens on. This applies to previews, and to sessions started
+  with a mirrord version that can share sessions in mirror and off mode; links
+  of older mirrord versions still get the target's response.
+
+
+### Fixed
+
+- A CockroachDB, SQL Server or Spanner branch with copy mode `empty` now gets
+  the tables listed in `copy.tables` with their rows, narrowed by their
+  filters, as documented. Such a branch used to start with no tables at all. It
+  gets none of your views, and no foreign keys to tables that are not listed.
+  On SQL Server it also gets no function or procedure that is schema-bound to a
+  view or to a table that is not listed, and on Spanner no change streams,
+  property graphs or roles. An entry that names no table fails the branch with
+  a message that names it. So does a listed table that can't exist without one
+  that is not listed, such as a Spanner table interleaved in it. Such a branch
+  now reads the source, so it needs the same access to it as copy mode `schema`
+  with `tables`, and a `MirrordPolicy` that allows only `empty` does not stop
+  those rows. If the application or its migrations create the tables
+  themselves, remove `tables` from the copy settings to keep starting from an
+  empty database.
+- A PostgreSQL branch now gets the rows of a partitioned table listed in
+  `copy.tables` without a filter, instead of an empty table. A row that two
+  entries cover is copied once, where it used to be copied twice, or fail the
+  branch on a primary key, when one of the entries had a filter. An entry that
+  names a partition decides over the entry of its partitioned table, and of two
+  names for one table, such as `users` and `public.users`, the one with a
+  filter decides. With `copy.tables`, the rows of a foreign table or partition
+  are no longer copied, also with `--include-foreign-data` in `dump_args`,
+  since the branch's foreign table reads them itself, and a filtered entry that
+  names a view or a foreign table is refused. So is a filter with an `ORDER BY`
+  or a `LIMIT` when another entry or a foreign partition holds some of the
+  table's rows. A partitioned table is read with all its partitions, also those
+  whose rows are then left out, which takes time and fails the branch when a
+  foreign partition's server can't be read. To avoid that, add a filter on the
+  partition key that rules those partitions out, or list a pattern that matches
+  every partition, such as `events*`. An entry or a pattern that matches a
+  partitioned table but not its partitions does not follow `dump_args`: the
+  rows of a partition that `--exclude-table-data` leaves out are copied, those
+  of a partition that `--table` names are copied twice, and the branch fails
+  when `--exclude-table` or `--exclude-schema` keeps the partition itself off
+  it. Rule the partition out with a filter too, or list a pattern that matches
+  the partitions as well, which follows `--exclude-table` and
+  `--exclude-table-data`.
+- A PostgreSQL branch with copy mode `empty` now gets the tables listed in
+  `copy.tables` with their rows, narrowed by their filters, as documented. Such
+  a branch used to start with no tables at all. It gets none of your views, and
+  no foreign keys to tables that are not listed. A function that is tied to a
+  table that is not listed, by an argument or return value of its row type or a
+  `BEGIN ATOMIC` body, is left out too, with the defaults, checks and generated
+  columns of listed tables that use it, and the branch fails if an index or a
+  row-level security policy uses it. An entry that names no table fails the
+  branch with a message that names it, and `dump_args` now apply to such a
+  branch too. Such a branch now reads the source as copy mode `schema` does, so
+  the source user needs access to all its tables, or `dump_args` that leave
+  some out, the branch image needs the source's extensions, and a source URL
+  with `sslmode=verify-full` or `verify-ca` needs `sslmode=require` instead. A
+  `MirrordPolicy` or `MirrordClusterPolicy` whose
+  `dbBranching.allowedCopyModes` has only `empty` therefore no longer keeps
+  source rows out of PostgreSQL branches. To keep them out, block the database
+  under `dbBranching.block`, which blocks its empty branches too. If the
+  application or its migrations create the tables themselves, or types and
+  functions that the source has, remove `tables` from the copy settings to keep
+  starting from an empty database.
+- A SQL Server branch now copies the rows of system-versioned (temporal)
+  tables, and of other tables with a `PERIOD FOR SYSTEM_TIME`, with the times
+  they have on the source. A branch that copied a history table used to fail
+  with `Failed to import data for table`. The old rows come along with copy
+  mode `all`, or when the history table is listed in `copy.tables`, and the
+  history table has to be in the `dbo` schema, like every table whose rows a
+  branch copies. If a security policy covers such a table, or a view or
+  function created `WITH SCHEMABINDING` reads it, SQL Server can refuse the
+  source's times and the old rows. The branch then starts without them.
+- A Spanner branch that copies rows now loads each table after the tables it is
+  interleaved in or refers to with a foreign key. The branch could fail to
+  start when such a table came first by name. Tables that refer to each other
+  can still fail it.
+- A mirrord policy that blocks ClickHouse branches by `databaseName` now also
+  checks the branch's `name`, which is the database the branch copies. Branches
+  made before the upgrade are not checked for this again, so delete any that a
+  rule should block.
+- A mirrord policy that blocks CockroachDB branches of `orders` now also blocks
+  `<cluster>.orders`, the form CockroachDB Cloud takes. On a self-hosted
+  server, this includes a database whose own name is `eu.orders`. Branches made
+  before the upgrade are not checked for this again, so delete any that a rule
+  should block.
+- A session that asks for copy mode `empty` on a `MirrordSplitConfig` entry
+  with another copy mode now gets a branch without the `tables` or
+  `collections` that the entry lists for its own mode. On MySQL, MariaDB and
+  ClickHouse such a branch used to get the listed tables with their rows. An
+  entry whose own copy mode is `empty` keeps its list, and the additional
+  databases of a PostgreSQL entry keep their own copy settings.
+- Fixed database branches that got past a mirrord policy blocking their source
+  by name, because the source name was read as something else: `dbname=orders`
+  or `-dorders` for PostgreSQL, `--all-databases` for MySQL and MariaDB, and
+  `x/../orders` for Spanner. These names are now taken as written, so a copy
+  from a PostgreSQL source whose name is a connection string fails with "does
+  not exist". For PostgreSQL, a name longer than 63 bytes is also checked as
+  the server shortens it. Branches made before the upgrade are not checked for
+  this again, so delete any that a rule should block.
+- In a multi-cluster session, the primary operator now closes its connection to
+  a cluster that sends nothing for 5 minutes, for example because a firewall
+  dropped the connection without notice. When a cluster's connection ends while
+  mirrord is connected, mirrord's internal proxy log now names the cluster. As
+  before, the session goes on with the other clusters until mirrord needs the
+  lost one.
+- In a multi-cluster setup, a cluster that does not answer no longer blocks the
+  status updates of the other clusters. The primary operator now reports that
+  cluster as failing.
+- In a multi-cluster setup, a cluster that does not answer no longer delays the
+  end of a session on the other clusters.
+- In a multi-cluster setup, a cluster that does not answer no longer stops
+  changes to `MirrordSplitConfig`, `MirrordPropertyList` and
+  `MirrordWorkloadQueueRegistry`, or their deletion, from reaching the other
+  clusters. When a cluster fails or does not answer a deletion, the operator
+  now tries again for about 90 seconds before the resource goes, and logs which
+  clusters may still have a copy to delete by hand.
+- In a multi-cluster setup, a cluster that failed to load when the primary
+  operator started, for example because of its credentials, is now reported in
+  `connected_clusters` with an error, instead of being left out.
+- In a multi-cluster setup, one lost connection to a cluster no longer fails
+  the requests that create and check a session there. It also no longer makes
+  that cluster's operator look too old for a feature, or leaves a workload at
+  zero replicas when the connection is lost while a `scale_down` copy target is
+  being created. The primary operator now makes these requests up to 3 times,
+  the list of the split configs up to 5 times, and gives up on opening a
+  connection to a cluster after 30 seconds.
+- In a multi-cluster setup, the primary operator now finds out within 45
+  seconds when its connection to another cluster's Kubernetes API was dropped
+  without notice, for example by a firewall. The requests waiting on it fail,
+  and the next one opens a new connection. The same happens when that cluster
+  answers nothing at all for that long. Before, requests to a healthy cluster
+  could go unanswered for many minutes.
+- Share links open when the ingress in front of `mirrord-share-ingress`
+  forwards requests over HTTP/2 cleartext (h2c), instead of answering every
+  visitor with a 502.
+- The operator now tries again when it loses the connection to the Kubernetes
+  API server while it reads policies, TLS steal configs, split configs or a
+  branch database.
+- When a multi-cluster `copy_target` session with `scale_down` ends, the
+  primary operator asks a cluster that fails or does not answer again, for
+  about 90 seconds, to scale the target back up.
+- While a `mirrord exec` session pauses a preview, `kubectl get
+  previewsessions` shows it as `Paused` and not ready, and `mirrord preview
+  status` as `paused` (`unknown` on a CLI older than 3.251.0), instead of as a
+  running preview without pods. When the pause ends, it goes through `Waiting`
+  back to `Ready`, or straight to `Idle` if it was idle. If you use share
+  links, upgrade the share-ingress chart together with the operator, or the
+  link of a paused preview answers "not found".
 
 ## 3.249.1 - 2026-12-24
 
