@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-28T00:00:00.000Z
+lastmod: 2026-12-29T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,31 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.251.0 - 2026-12-28
+
+
+### Added
+
+- In a multi-cluster install, a preview can use a branch database that was
+  built on another cluster, also when that cluster does not run the preview's
+  target. Give both services the same branch `id`, in namespaces of the same
+  name: the preview runs where its target runs, and reaches the branch through
+  the primary operator, with no load balancer and no route between the
+  clusters. The branch stays up for as long as such a preview uses it. The
+  mirrord policies of the preview's cluster apply to the branch too. The
+  primary and the preview's cluster both need this version. A Redis Cluster
+  branch cannot be used this way, and the preview fails with the reason.
+
+
+### Changed
+
+- In a multi-cluster install that builds branch databases on the default
+  cluster (`operator.multiCluster.dbBranches.location: default-cluster`, the
+  default), a new branch for a target that only another cluster runs fails at
+  once. The error names the clusters that run the target, and says how to build
+  branches where their target runs, or how a preview can share a branch of the
+  default cluster.
 
 ## 3.250.0 - 2026-12-28
 
