@@ -1,7 +1,7 @@
 ---
 title: mirrord Changelog
 date: 2026-10-21T00:00:00.000Z
-lastmod: 2026-12-28T00:00:00.000Z
+lastmod: 2026-12-29T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -13,6 +13,18 @@ tags:
 description: >-
   The release changelog for the mirrord CLI.
 ---
+
+## 3.301.1 - 2026-12-29
+
+
+### Fixed
+
+- The configuration reference for PostgreSQL, CockroachDB, SQL Server and
+  Spanner branches says that copy mode `empty` with `tables` copies the listed
+  tables, which needs operator 3.250.0 or later.
+- `mirrord kill` and the stop button in `mirrord ui` now end the session they
+  stop, also when only a leftover child process keeps it open. Stopping a
+  session of another machine by its id works too.
 
 ## 3.301.0 - 2026-12-28
 
@@ -8665,16 +8677,16 @@ No significant changes.
 ### Added
 
 - aarch64 release binaries (no go support yet, no IntelliJ also).
-- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
+- mirrord-layer: Add [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/ef1f22f8266153302a073d50e906acad46d1db69/mirrord-layer/src/file/filter.rs) that allows the user to include or exclude file paths (with regex support) for file operations.
 
 ### Changed
 
 - mirrord-layer: Improve error message when user tries to run a program with args without `--`.
 - Add tests for environment variables passed to KubeApi for authentication feature for cli credential fetch
 - Remove openssl/libssl dependency, cross compilation is easier now. (It wasn't needed/used)
-- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
+- mirrord-config: Changed the way [`fs`](https://github.com/metalbear-co/mirrord/blob/ef1f22f8266153302a073d50e906acad46d1db69/mirrord-config/src/fs.rs) works: now it supports 2 modes `Simple` and `Advanced`,
   where `Simple` is similar to the old behavior (enables read-only, read-write, or disable file ops), and `Advanced`
-  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/mirrord-layer/src/file/filter.rs).
+  allows the user to specify include and exclude (regexes) filters for [`FileFilter`](https://github.com/metalbear-co/mirrord/blob/ef1f22f8266153302a073d50e906acad46d1db69/mirrord-layer/src/file/filter.rs).
 - Lint `README` and update it for `--target` flag.
 - mirrord-layer: improve error message for invalid targets.
 
@@ -8715,7 +8727,7 @@ No significant changes.
 
 ### Added
 
-- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/abedc70465307db462665cb292af6d9b43180a26/TELEMETRY.md) for more information.
+- Telemetries, see [TELEMETRY.md](https://github.com/metalbear-co/mirrord/blob/ef1f22f8266153302a073d50e906acad46d1db69/TELEMETRY.md) for more information.
 
 ### Changed
 
