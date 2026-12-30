@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-29T00:00:00.000Z
+lastmod: 2026-12-30T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,91 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.252.0 - 2026-12-29
+
+
+### Security
+
+- In a multi-cluster setup, the primary's `PreviewSession`, and `mirrord
+  preview wake` through the primary, no longer show the pod output of a preview
+  that runs on another cluster, only the first line of why it or its
+  `sync.prepare` command failed. `status.failureLogs` is always empty there:
+  read the output with `mirrord preview logs`. Upgrade the primary to get this,
+  and any member older than 3.244.0, whose messages have the output on their
+  first line. The primary also removes the output it already stored once it
+  next syncs with that cluster.
+
+
+### Changed
+
+- In a multi-cluster setup, a session that no client has reached yet is now
+  closed after 480 seconds by default instead of 180, because its start may
+  first wait for the previous queue split of the same target to shut down. If
+  you set `operator.sessionSetupDeadlineSeconds` or
+  `operator.multiCluster.sessionSetupDeadlineSeconds` yourself and use queue
+  splitting, raise them to 480 or more, and higher if sessions split queues on
+  more than two clusters. Upgrade the operator on every cluster, since an older
+  one still closes such a session after 180 seconds. The operator logs a
+  warning on startup when `operator.maxSessionTimeSeconds` is not above the
+  setup deadline.
+
+
+### Fixed
+
+- A ClickHouse branch no longer fails when a materialized view sorts by name
+  before the tables listed with it in copy mode `empty`, or, in any copy mode,
+  before a materialized view that its `FROM` starts with. Loading a branch no
+  longer runs the materialized views that write to a copied table, which used
+  to add its rows again and make totals too high: create such a branch again to
+  correct them. The exception is a view that another one needs while the branch
+  loads, such as in a `JOIN`: it can still add its rows, and a warning names
+  it. A plain view in `copy.tables` no longer fails the branch, a warning names
+  the views in `copy.tables` whose filter is not used, and the error for
+  entries that match nothing names all of them.
+- A ClickHouse branch no longer takes messages meant for the source: its copies
+  of tables that take messages or files (Kafka, RabbitMQ, NATS, S3Queue,
+  AzureQueue and FileLog) are not connected. A branch created earlier stays
+  connected until it expires or you delete it. Such tables, dictionaries, and
+  views that run as a named user can now be copied. On the branch, such a view,
+  and a dictionary that reads its own server through `localhost`, use the
+  branch's own user. A dictionary that logs in to another server with a
+  password is created but can't load, because the source hides the password.
+  Copy mode `all` also brings the rows of a materialized view that stores its
+  rows itself, when its `FROM` starts with a table that takes messages or
+  files.
+- A branch whose pod is replaced after an admin moved its data to another
+  volume fails with the reason, instead of coming back without its own data.
+- A preview environment no longer fails at once when the operator restarts
+  while the pod of one of its database branches is being replaced. It waits up
+  to two minutes for the new pod.
+- A preview no longer fails when a Kubernetes API request that reads its
+  target, attaches it to its database branches or updates its status is lost or
+  fails for a moment, while the preview starts or while a restarted operator
+  picks it up again. The operator makes such a request again, also when it gets
+  no answer within 30 seconds. Local sessions get the same when they attach to
+  their database branches.
+- A queue splitting session that starts while the previous split of the same
+  target is still shutting down no longer fails with `the session could not
+  start in time`. It waits up to 5 minutes for that shutdown, which includes
+  the time the target's old pods take to stop, and that wait does not count
+  against the time limit of its own start. This applies to every queue type, to
+  copied targets, and to preview environments, whose own
+  `creation_timeout_secs` still applies.
+- In multi-cluster mode, later sessions can reuse a running `copy_target` copy,
+  and its queue split and scale-down last until the copied pod is deleted. A
+  `helm uninstall` of the Primary deletes the copies in use. Upgrade the
+  Primary, and run Operator `3.231.0` or later on the workload clusters.
+- When the pod of a PostgreSQL, MySQL, MariaDB, MongoDB or ClickHouse branch is
+  replaced, the new pod starts on the branch's volumes without copying the
+  source database again, so the branch comes back even while the source is
+  down. The source is still copied again when an admin set `dbPod.initVolume`,
+  and when the pod was lost before the operator upgrade.
+- `mirrord preview status` and the new `BranchesReady` condition of a
+  `PreviewSession` say which database branch of a preview is being rebuilt, was
+  deleted, or failed, and with which error. The outage does not change the
+  preview's phase, and both clear once the branch is back. In a multi-cluster
+  install, the Primary needs this release.
 
 ## 3.251.0 - 2026-12-28
 
