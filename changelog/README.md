@@ -1,7 +1,7 @@
 ---
 title: Operator Changelog
 date: 2023-08-15T00:00:00.000Z
-lastmod: 2026-12-30T00:00:00.000Z
+lastmod: 2026-12-31T00:00:00.000Z
 draft: false
 images: []
 weight: 100
@@ -12,6 +12,48 @@ tags:
 description: >-
   The release changelog for the mirrord operator.
 ---
+
+## 3.253.0 - 2026-12-31
+
+
+### Infrastructure
+
+- The branch database CRD accepts the `containerUpload` migration flavor.
+
+
+### Added
+
+- Container migrations of a database branch can run an uploaded local folder.
+- Kafka queue splitting supports apps that subscribe to topics by regular
+  expression. A `topic` value that starts with `^` is read as a regular
+  expression, the way librdkafka reads it, and every topic it matches is split,
+  including one created while the split runs. A matched topic that's deleted
+  while the split runs is no longer read, and the split goes on with the
+  others. Two kinds of split keep the topics they started with: that of a Kafka
+  Streams app, and that of queues in different consumer groups that read the
+  topic from the same place in a mounted file. There, a topic created while the
+  split runs is not split, and deleting a matched topic can end the split. The
+  app picks up the new topic once the split ends, from where its
+  `auto.offset.reset` says, so with `latest` it skips what was sent before
+  that. The operator's Kafka user needs the `Describe` permission on every
+  topic the expression matches, or the app stops reading the topics it lacks it
+  on while the split runs. No change to `MirrordSplitConfig` is needed.
+- Support `container` migrations on ClickHouse entries of a
+  `MirrordSplitConfig`. A session on a mirrord CLI older than 3.302.0 fails if
+  it requests a ClickHouse entry that has `migrations`, so set it only once
+  everyone who uses the entry has upgraded.
+
+
+### Fixed
+
+- On a self-hosted license server, replacing the license no longer empties the
+  dashboard's Clusters tab and feature gate hits. If the new license has the
+  same subscription, users who took a seat in the current billing month keep it
+  (the month restarts when the new license has a new start date), and reports
+  from operators that still hold the old license, for up to an hour, are
+  counted instead of dropped. The server logs each of them with both license
+  hashes. Upgrade the license server before you replace the license, so that it
+  can link the seats from before the upgrade.
 
 ## 3.252.0 - 2026-12-29
 
